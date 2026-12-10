@@ -1,0 +1,14 @@
+build-src/
+pkg/
+src/
+*.pkg.tar.zst
+*.tar.gz
+driver/*.o
+driver/*.ko
+driver/.*.cmd
+driver/*.mod
+driver/*.mod.c
+driver/Module.symvers
+driver/modules.order
+driver/.tmp_versions/
+maccel_test

@@ -1,0 +1,158 @@
+#ifndef _ACCELK_H_
+#define _ACCELK_H_
+
+#include "accel.h"
+#include "accel/linear.h"
+#include "accel/mode.h"
+#include "fixedptc.h"
+#include "linux/ktime.h"
+#include "params.h"
+#include "speed.h"
+#include <linux/types.h>
+
+/*
+ * Everything that has to be remembered between two reports of one mouse:
+ * the fractional carry, the timestamp of the previous report, and the
+ * pointer to the REL_X/REL_Y values of the report currently being parsed.
+ *
+ * Upstream keeps all of this in file statics. That works for a single mouse
+ * and falls apart with two: they share one timestamp and one carry, so the
+ * second device's speed is measured against the first device's report and
+ * the leftover fractions are added to the wrong cursor. Worse, the frame
+ * pointers are shared across CPUs.
+ */
+struct maccel_runtime {
+  struct accel_carry carry;
+  u64 last_report_ns;
+  bool primed;
+
+  /* Pointers into the event buffer of the frame being assembled. */
+  int *x;
+  int *y;
+
+  /* Synthetic cross-axis storage, used by angle rotation (>= 6.11). */
+  bool injected_x;
+  bool injected_y;
+  int synthetic_x;
+  int synthetic_y;
+};
+
+static inline void maccel_runtime_reset_frame(struct maccel_runtime *rt) {
+  rt->x = NULL;
+  rt->y = NULL;
+  rt->injected_x = false;
+  rt->injected_y = false;
+  rt->synthetic_x = 0;
+  rt->synthetic_y = 0;
+}
+
+static inline void maccel_runtime_init(struct maccel_runtime *rt) {
+  rt->carry.x = 0;
+  rt->carry.y = 0;
+  rt->last_report_ns = 0;
+  rt->primed = false;
+  maccel_runtime_reset_frame(rt);
+}
+
+/*
+ * A dropped frame means the input core discarded events we never saw, so the
+ * time since the last report and the leftover carry no longer describe the
+ * movement. Start over instead of applying a bogus speed to the next frame.
+ */
+static inline void maccel_runtime_reset(struct maccel_runtime *rt) {
+  rt->carry.x = 0;
+  rt->carry.y = 0;
+  rt->primed = false;
+  maccel_runtime_reset_frame(rt);
+}
+
+static struct accel_args collect_args(void) {
+  struct accel_args accel = {0};
+
+  enum accel_mode mode = (enum accel_mode)PARAM_MODE;
+  if (mode > no_accel)
+    mode = no_accel;
+  accel.tag = mode;
+
+  /* Already parsed and validated by the parameter layer: no string work. */
+  accel.sens_mult = maccel_SENS_MULT;
+  accel.yx_ratio = maccel_YX_RATIO;
+  accel.input_dpi = maccel_INPUT_DPI;
+  accel.angle_rotation_deg = maccel_ANGLE_ROTATION;
+
+  switch (mode) {
+  case synchronous: {
+    accel.args.synchronous.gamma = maccel_GAMMA;
+    accel.args.synchronous.smooth = maccel_SMOOTH;
+    accel.args.synchronous.motivity = maccel_MOTIVITY;
+    accel.args.synchronous.sync_speed = maccel_SYNC_SPEED;
+    break;
+  }
+  case natural: {
+    accel.args.natural.decay_rate = maccel_DECAY_RATE;
+    accel.args.natural.offset = maccel_OFFSET;
+    accel.args.natural.limit = maccel_LIMIT;
+    break;
+  }
+  case linear: {
+    accel.args.linear.accel = maccel_ACCEL;
+    accel.args.linear.offset = maccel_OFFSET;
+    accel.args.linear.output_cap = maccel_OUTPUT_CAP;
+    break;
+  }
+  case no_accel:
+  default: {
+  }
+  };
+  return accel;
+}
+
+#if FIXEDPT_BITS == 64
+const fpt UNIT_PER_MS = fpt_rconst(1000000); // 1 million nanoseconds
+#else
+const fpt UNIT_PER_MS = fpt_rconst(1000); // 1 thousand microsends
+#endif
+
+/* Longest interval we believe; anything above is treated as idle. */
+#define MACCEL_MAX_INTERVAL_NS 1000000000ULL
+/* Shortest interval, so distance/time cannot overflow fixed point. */
+#define MACCEL_MIN_INTERVAL_NS 100ULL
+
+static inline void accelerate_ctx(int *x, int *y,
+                                  struct maccel_runtime *rt) {
+  const u64 now = ktime_get_ns();
+
+  if (!rt->primed) {
+    /* First report of this device: no interval to measure yet, pass it
+     * through unchanged instead of inventing a speed from a huge delta. */
+    rt->primed = true;
+    rt->last_report_ns = now;
+    return;
+  }
+
+  u64 delta_ns = now - rt->last_report_ns;
+  rt->last_report_ns = now;
+
+  if (delta_ns == 0)
+    return; /* two reports within one clock tick; leave it exact */
+
+  if (delta_ns < MACCEL_MIN_INTERVAL_NS)
+    delta_ns = MACCEL_MIN_INTERVAL_NS;
+
+  if (delta_ns > MACCEL_MAX_INTERVAL_NS)
+    delta_ns = MACCEL_MAX_INTERVAL_NS;
+
+  fpt millisecond =
+      fpt_div(fpt_fromint((fptd)delta_ns), UNIT_PER_MS);
+
+  dbg("ktime interval -> %lluns -> %sms", delta_ns, fptoa(millisecond));
+
+  f_accelerate_ctx(x, y, millisecond, collect_args(), &rt->carry);
+}
+
+static inline void accelerate(int *x, int *y) {
+  static struct maccel_runtime legacy_runtime;
+  accelerate_ctx(x, y, &legacy_runtime);
+}
+
+#endif // !_ACCELK_H_

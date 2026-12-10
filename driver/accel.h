@@ -1,0 +1,269 @@
+#ifndef _ACCEL_H_
+#define _ACCEL_H_
+
+#include "accel/linear.h"
+#include "accel/mode.h"
+#include "accel/natural.h"
+#include "accel/synchronous.h"
+#include "dbg.h"
+#include "fixedptc.h"
+#include "math.h"
+#include "speed.h"
+
+struct no_accel_curve_args {};
+
+union __accel_args {
+  struct natural_curve_args natural;
+  struct linear_curve_args linear;
+  struct synchronous_curve_args synchronous;
+  struct no_accel_curve_args no_accel;
+};
+
+struct accel_args {
+  fpt sens_mult;
+  fpt yx_ratio;
+  fpt input_dpi;
+  fpt angle_rotation_deg;
+
+  enum accel_mode tag;
+  union __accel_args args;
+};
+
+const fpt NORMALIZED_DPI = fpt_fromint(1000);
+
+/*
+ * Fractional movement left over from the previous report. Windows keeps one
+ * of these per axis, per mouse; keeping it in the caller's struct (instead of
+ * a file static) is what makes two mice independent of each other.
+ */
+struct accel_carry {
+  fpt x;
+  fpt y;
+};
+
+/*
+ * Bounds for anything a parameter file can hold.
+ *
+ * Without them an out of range value (a negative sensitivity, a zero DPI, a
+ * cap below 1) either freezes the pointer or inverts an axis, because the
+ * curve maths happily produces negative and zero gains. Values are clamped
+ * rather than rejected so a half written parameter set still moves the mouse.
+ */
+#define MACCEL_MAX_SENS_MULT fpt_rconst(16.0)
+#define MACCEL_MAX_YX_RATIO fpt_rconst(16.0)
+#define MACCEL_MAX_ACCEL fpt_rconst(128.0)
+#define MACCEL_MAX_OFFSET fpt_rconst(1000.0)
+#define MACCEL_MAX_OUTPUT_CAP fpt_rconst(64.0)
+#define MACCEL_MAX_TOTAL_SENS fpt_rconst(64.0)
+#define MACCEL_MIN_SENS_MULT fpt_rconst(0.01)
+/* Physically impossible for one report; guards fixed point overflow. */
+#define MACCEL_MAX_INPUT 4096
+
+static inline fpt fpt_clamp(fpt value, fpt low, fpt high) {
+  if (value < low)
+    return low;
+  if (value > high)
+    return high;
+  return value;
+}
+
+static inline void sanitize_accel_args(struct accel_args *args) {
+  if (args->input_dpi <= 0)
+    args->input_dpi = NORMALIZED_DPI;
+  /* A DPI below 1 makes 1000/dpi large enough to overflow fixed point. */
+  if (args->input_dpi < FIXEDPT_ONE)
+    args->input_dpi = FIXEDPT_ONE;
+  if (args->input_dpi > fpt_rconst(100000.0))
+    args->input_dpi = fpt_rconst(100000.0);
+  if (args->angle_rotation_deg != 0) {
+    /* Keep the sine/cosine arguments finite and small. */
+    args->angle_rotation_deg =
+        fpt_clamp(args->angle_rotation_deg, fpt_rconst(-360.0),
+                  fpt_rconst(360.0));
+  }
+  args->sens_mult = fpt_clamp(args->sens_mult, MACCEL_MIN_SENS_MULT,
+                              MACCEL_MAX_SENS_MULT);
+  args->yx_ratio =
+      fpt_clamp(args->yx_ratio, MACCEL_MIN_SENS_MULT, MACCEL_MAX_YX_RATIO);
+
+  switch (args->tag) {
+  case linear: {
+    struct linear_curve_args *linear = &args->args.linear;
+    linear->accel = fpt_clamp(linear->accel, 0, MACCEL_MAX_ACCEL);
+    linear->offset = fpt_clamp(linear->offset, 0, MACCEL_MAX_OFFSET);
+    if (linear->output_cap > 0)
+      linear->output_cap = fpt_clamp(linear->output_cap, FIXEDPT_ONE,
+                                     MACCEL_MAX_OUTPUT_CAP);
+    break;
+  }
+  case natural: {
+    /*
+     * decay_rate <= 0 and limit <= 1 already mean "no acceleration" in
+     * __natural_sens_fun(), and its only division is by fpt_abs(limit),
+     * which is guarded there. Denormal values just below the limits make the
+     * reciprocal blow up, so keep them off the edge.
+     */
+    struct natural_curve_args *natural = &args->args.natural;
+    if (natural->decay_rate > 0 &&
+        natural->decay_rate < fpt_rconst(0.001))
+      natural->decay_rate = fpt_rconst(0.001);
+    if (natural->limit > FIXEDPT_ONE &&
+        natural->limit < fpt_rconst(1.001))
+      natural->limit = fpt_rconst(1.001);
+    natural->offset = fpt_clamp(natural->offset, 0, MACCEL_MAX_OFFSET);
+    break;
+  }
+  case synchronous: {
+    struct synchronous_curve_args *sync = &args->args.synchronous;
+    if (sync->gamma <= 0)
+      sync->gamma = FIXEDPT_ONE;
+    sync->gamma = fpt_clamp(sync->gamma, fpt_rconst(0.001), fpt_rconst(8.0));
+    sync->smooth = fpt_clamp(sync->smooth, 0, FIXEDPT_ONE);
+    /* ln(1) == 0 would divide by zero inside the curve. */
+    if (sync->motivity <= fpt_rconst(1.01))
+      sync->motivity = fpt_rconst(1.01);
+    sync->motivity = fpt_clamp(sync->motivity, fpt_rconst(1.01),
+                               fpt_rconst(16.0));
+    if (sync->sync_speed <= fpt_rconst(0.01))
+      sync->sync_speed = fpt_rconst(0.01);
+    break;
+  }
+  case no_accel:
+  default:
+    break;
+  }
+}
+
+/**
+ * Calculate the factor by which to multiply the input vector
+ * in order to get the desired output speed.
+ *
+ */
+static inline struct vector sensitivity(fpt input_speed,
+                                        struct accel_args args) {
+  fpt sens;
+
+  switch (args.tag) {
+  case synchronous:
+    dbg("accel mode %d: synchronous", args.tag);
+    sens = __synchronous_sens_fun(input_speed, args.args.synchronous);
+    break;
+  case natural:
+    dbg("accel mode %d: natural", args.tag);
+    sens = __natural_sens_fun(input_speed, args.args.natural);
+    break;
+  case linear:
+    dbg("accel mode %d: linear", args.tag);
+    sens = __linear_sens_fun(input_speed, args.args.linear);
+    break;
+  case no_accel:
+    dbg("accel mode %d: no_accel", args.tag);
+    sens = FIXEDPT_ONE;
+    break;
+  default:
+    sens = FIXEDPT_ONE;
+  }
+  sens = fpt_mul(sens, args.sens_mult);
+  return (struct vector){sens, fpt_mul(sens, args.yx_ratio)};
+}
+
+const fpt DEG_TO_RAD_FACTOR = fpt_xdiv(FIXEDPT_PI, fpt_rconst(180));
+
+static inline void f_accelerate_ctx(int *x, int *y, fpt time_interval_ms,
+                                    struct accel_args args,
+                                    struct accel_carry *carry) {
+  /*
+   * No usable interval (two reports in the same clock tick, or a caller that
+   * passed zero): leave the movement untouched instead of dividing by zero.
+   */
+  if (time_interval_ms <= 0)
+    return;
+
+  sanitize_accel_args(&args);
+
+  if (*x > MACCEL_MAX_INPUT)
+    *x = MACCEL_MAX_INPUT;
+  else if (*x < -MACCEL_MAX_INPUT)
+    *x = -MACCEL_MAX_INPUT;
+  if (*y > MACCEL_MAX_INPUT)
+    *y = MACCEL_MAX_INPUT;
+  else if (*y < -MACCEL_MAX_INPUT)
+    *y = -MACCEL_MAX_INPUT;
+
+  fpt dx = fpt_fromint(*x);
+  fpt dy = fpt_fromint(*y);
+
+  {
+    if (args.angle_rotation_deg == 0) {
+      goto accel_routine;
+    }
+    // Add rotation of input vector
+    fpt degrees = args.angle_rotation_deg;
+    fpt radians =
+        fpt_mul(degrees, DEG_TO_RAD_FACTOR); // Convert degrees to radians
+
+    fpt cos_angle = fpt_cos(radians);
+    fpt sin_angle = fpt_sin(radians);
+
+    dbg("rotation angle(deg):     %s deg", fptoa(degrees));
+    dbg("rotation angle(rad):     %s rad", fptoa(radians));
+    dbg("cosine of rotation:      %s", fptoa(cos_angle));
+    dbg("sine of rotation:        %s", fptoa(sin_angle));
+
+    // Rotate input vector
+    fpt dx_rot = fpt_mul(dx, cos_angle) - fpt_mul(dy, sin_angle);
+    fpt dy_rot = fpt_mul(dx, sin_angle) + fpt_mul(dy, cos_angle);
+
+    dbg("rotated x:               %s", fptoa(dx_rot));
+    dbg("rotated y:               %s", fptoa(dy_rot));
+
+    dx = dx_rot;
+    dy = dy_rot;
+  }
+accel_routine:
+
+  dbg("in                        (%d, %d)", *x, *y);
+  dbg("in: x (fpt conversion) %s", fptoa(dx));
+  dbg("in: y (fpt conversion) %s", fptoa(dy));
+
+  fpt dpi_factor = fpt_div(NORMALIZED_DPI, args.input_dpi);
+  dbg("dpi adjustment factor:     %s", fptoa(dpi_factor));
+  dx = fpt_mul(dx, dpi_factor);
+  dy = fpt_mul(dy, dpi_factor);
+
+  fpt speed_in = input_speed(dx, dy, time_interval_ms);
+  struct vector sens = sensitivity(speed_in, args);
+  sens.x = fpt_clamp(sens.x, 0, MACCEL_MAX_TOTAL_SENS);
+  sens.y = fpt_clamp(sens.y, 0, MACCEL_MAX_TOTAL_SENS);
+  dbg("scale x                    %s", fptoa(sens.x));
+  dbg("scale y                    %s", fptoa(sens.y));
+
+  fpt dx_out = fpt_mul(dx, sens.x);
+  fpt dy_out = fpt_mul(dy, sens.y);
+
+  dx_out = fpt_add(dx_out, carry->x);
+  dy_out = fpt_add(dy_out, carry->y);
+
+  dbg("out: x                     %s", fptoa(dx_out));
+  dbg("out: y                     %s", fptoa(dy_out));
+
+  *x = fpt_toint(dx_out);
+  *y = fpt_toint(dy_out);
+
+  dbg("out (int conversion)      (%d, %d)", *x, *y);
+
+  carry->x = fpt_sub(dx_out, fpt_fromint(*x));
+  carry->y = fpt_sub(dy_out, fpt_fromint(*y));
+}
+
+/*
+ * Single state convenience wrapper, kept for the userspace tests and for
+ * callers that only ever accelerate one device.
+ */
+static inline void f_accelerate(int *x, int *y, fpt time_interval_ms,
+                                struct accel_args args) {
+  static struct accel_carry carry;
+  f_accelerate_ctx(x, y, time_interval_ms, args, &carry);
+}
+
+#endif

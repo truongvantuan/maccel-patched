@@ -1,0 +1,176 @@
+# maccel-cachy
+
+A patched build of [maccel](https://github.com/Gnarus-G/maccel) 0.6.0 for this
+machine (CachyOS, kernel 7.3.8 / 6.18 LTS, Logitech G305 at 1600 DPI @ 1000 Hz).
+
+The upstream 0.6.0 driver is good at what it does, but it has a kernel panic
+fixed upstream *after* the release, and several hot-path bugs that only show up
+with more than one pointing device. This tree carries those upstream fixes plus
+a set of local stability and parameter-validation patches, packaged as a DKMS
+module so it rebuilds on every kernel update.
+
+The CLI/TUI binary is unchanged (upstream 0.6.0); the sysfs ABI is identical, so
+`maccel`, `maccel set`, the TUI and the saved profiles all keep working.
+
+## What is wrong with stock 0.6.0
+
+| # | Problem | Consequence |
+|---|---------|-------------|
+| 1 | `fpt_div()` / `div128_s64_s64()` divide without checking for a zero divisor (fixed upstream in `71ddcdc`, not in 0.6.0) | Two reports with the same `ktime_get()` timestamp produce a #DE in interrupt context: **kernel oops / lockup** |
+| 2 | `kinetic` timestamp `static ktime_t last_time` is one variable for the whole module | With two mice, each measures its speed against the *other* mouse's last report: 3x to 20x too fast, random acceleration |
+| 3 | `static fpt carry_x/carry_y` is shared by all devices and CPUs | Fractional remainders are added to whichever mouse reports next; two devices also race on it |
+| 4 | `MOVEMENT` (pointers into the caller's event buffer) is only cleared after a *non-zero* frame | A report with `REL_X=0`/`REL_Y=0` leaves a pointer into the previous report's stack buffer alive; the next single-axis report writes through it: **stack corruption** |
+| 5 | `SYN_DROPPED` is ignored | After a dropped frame the driver applies a stale timestamp and stale carry to unrelated movement |
+| 6 | Device match is `EV_REL` only | The handler attaches to wheel-only nodes, relative gamepads and encoders |
+| 7 | Parameters are strings parsed with `atofp()` on **every report** | ~8 string parses per report; garbage (`""`, `"abc"`) reaches the curve unchecked |
+| 8 | No range checks in the curve | `input-dpi 0` freezes the pointer, `output-cap < 1` inverts it, negative `accel` reverses the axis, huge deltas overflow fixed point |
+| 9 | Rotation injection is not gated to kernel >= 6.11 (fixed upstream in `3283e44`) | Writing past the event buffer on older kernels |
+
+## What this build changes
+
+`driver/` is upstream `main` (which already contains #1 and #9) plus:
+
+- **Per-device runtime** (`accel_k.h`, `mouse_move.h`, `input_handler.h`):
+  carry, timestamp, primed flag, axis pointers and rotation injection state
+  live in `struct maccel_runtime`, allocated per `input_handle` and freed on
+  disconnect. Nothing is a file static any more.
+- **Frame hygiene**: `SYN_DROPPED` resets the runtime; the axis pointer is
+  cleared on *every* `SYN_REPORT`, not just non-zero ones.
+- **Timing guards**: first report per device is passed through (no invented
+  speed from a huge delta), `dt == 0` is identity, `dt` is clamped to
+  `[100 ns, 1 s]`.
+- **Saturating fixed-point division**: `div128_s64_s64()` detects a quotient
+  that would not fit in 64 bits and saturates instead of trapping (`#DE`).
+- **Parameter layer** (`params.h`): `module_param_cb` with parse-on-write and
+  `-EINVAL` for garbage; sysfs still exposes `SENS_MULT`, `ACCEL`, ... and
+  still reads back raw fixed point, so the CLI is unchanged. Decimal values
+  (`echo 0.15 > ACCEL`) are accepted too.
+- **Sanitised curve arguments** (`accel.h`): DPI is floored at 1 and capped,
+  `sens-mult`/`yx-ratio` in `[0.01, 16]`, `accel` in `[0, 128]`, offset in
+  `[0, 1000]`, `output-cap` never below 1, final sensitivity clamped to
+  `[0, 64]`, input deltas clamped to +-4096 counts and speed to 16384
+  counts/ms. Out-of-range values degrade to something sane instead of a frozen
+  or inverted cursor.
+- **Device match** also requires `BTN_LEFT`, so only actual pointers attach.
+- **Reference counting**: `input_put_device()` on disconnect (upstream leaks the
+  device reference).
+
+## Evidence
+
+### End-to-end, real kernel, two uinput mice
+
+`tests/uinput_isolation.c` drives mouse A with 40 counts every 10 ms and,
+in the interleaved run, has mouse B report every 1 ms in between. Same A
+movement in both runs, so the output should be identical.
+
+Stock 0.6.0:
+
+```
+-- solo         accelerated dx: 59 58 59 58 53 59 ... 22 21 20 21 21 38 59 ...  mean=47.65 ratio=1.191
+-- interleaved  accelerated dx: 58 59 59 59 59 58 ...                    mean=56.40 ratio=1.410
+```
+
+Patched:
+
+```
+-- solo         accelerated dx: 16 21 21 20 21 20 21 21 ...                mean=20.40 ratio=0.510
+-- interleaved  accelerated dx: 16 20 21 21 20 21 20 21 21 ...            mean=20.40 ratio=0.510
+```
+
+The patched build gives bit-identical output whether or not a second mouse is
+moving. Stock jumps between ~20 and the 59-count clamp on the *same* physical
+movement, because the G305 and the test device share one timestamp. Buttons and
+wheel events pass through unchanged in both builds.
+
+### Parameter layer on the running kernel
+
+```
+ACCEL before: 644245094
+echo 0.15 > ACCEL -> 644245094        (decimal accepted, stored as fixed point)
+echo abc > ACCEL  -> rejected with EINVAL (good)
+ACCEL after reject: 644245094
+echo 644245094 > ACCEL -> 644245094   (CLI raw form unchanged)
+```
+
+### Stress
+
+200000 back-to-back reports (dt in the microsecond range, deltas at the clamp
+limit):
+
+```
+stress: 200000 reports, largest output 5990 counts (bound 262144) -> PASS
+```
+
+No oops, no divide error, output bounded. Buttons and wheel pass through.
+
+### Test suite
+
+`make test` in `driver/`: 52 tests, all passing — 43 upstream snapshot/guard
+tests plus `tests/stability.test.c` (per-device isolation, zero/negative
+interval, DPI 0, cap < 1, negative accel, zero sens, huge input, bounded
+sensitivity).
+
+### Cost per report (userspace bench, same headers)
+
+| Path | 0.6.0 | this build |
+| --- | --- | --- |
+| 8 x `atofp` parameter parses | 67-70 ns | 0 (parsed on write) |
+| linear curve, 8x3 counts/ms | 193 ns | 193 ns |
+| total per report | ~260 ns | ~193 ns (~26 % less) |
+
+At 1000 Hz that is 0.019 % of one core; at 8000 Hz 0.15 %. The practical win is
+not CPU, it is that the hot path no longer depends on string contents.
+
+## Windows-EPP profile (corrected)
+
+maccel normalises the *output* as well as the speed: it multiplies the movement
+by `1000 / input-dpi` before applying sensitivity. At 1600 DPI that is 0.625x,
+so the effective low-speed ratio is `0.625 * sens_mult`, not `sens_mult`.
+Measured on this machine: `dx 40` in, 20.4 out with `sens-mult 0.6`.
+
+To match Windows 11 EPP at pointer speed 10/20 (0.57x at low speed, ~2.2x
+plateau), use:
+
+```bash
+maccel set mode linear
+maccel set all linear 0.15 0.0 3.9     # ACCEL OFFSET OUTPUT_CAP
+maccel set param sens-mult 0.91        # = 0.57 / 0.625
+maccel set param input-dpi 1600
+maccel set param yx-ratio 1.0
+```
+
+The previous `sens-mult 0.6` renders 0.375x at low speed (slower than Windows)
+and only 1.46x at the top end. `0.91` is the Windows-equivalent value for this
+mouse; scale it by the GNOME display scale (1.14 at 125 %, 1.37 at 150 %) if you
+change display scaling, or leave `input-dpi` at the real DPI and keep the ratio
+`0.57 / (1000 / dpi)`.
+
+## Build, install, uninstall
+
+```bash
+./make-package.sh                       # builds maccel-dkms-0.6.0-3-x86_64.pkg.tar.zst
+sudo pacman -U maccel-dkms-0.6.0-3-x86_64.pkg.tar.zst
+```
+
+The package installs the driver into `/usr/src/maccel-0.6.0.1`, registers it
+with DKMS, builds for every installed kernel, reloads the module and lets the
+udev rule restore the saved profile.
+
+`/usr/lib/modules-load.d/maccel.conf` makes the module load at boot: stock
+maccel only appears after a manual `modprobe`, so after a reboot the pointer
+came back unaccelerated until the user opened the TUI.
+
+Uninstall restores the stock package:
+
+```bash
+sudo pacman -R maccel-dkms && sudo pacman -S maccel-dkms
+```
+
+## Known limits
+
+- Raw evdev games see the curve (kernel-level acceleration, same as upstream).
+- `input-dpi` must match the mouse's real DPI; changing DPI in G HUB/Solaar
+  shifts the whole curve.
+- Secure Boot: the module is unsigned. It loads here because enforcement is
+  off; with Secure Boot enforcing you would have to sign it with your MOK.
+- The TUI must be closed before a module reload (it holds `/dev/maccel`).

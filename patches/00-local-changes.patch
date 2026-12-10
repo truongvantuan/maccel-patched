@@ -1,0 +1,1260 @@
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel.h driver/accel.h
+--- /tmp/opencode/maccel-up/driver/accel.h	2026-12-10 15:57:45.057677085 +0700
++++ driver/accel.h	2026-12-10 16:09:31.843788413 +0700
+@@ -31,6 +31,109 @@
+ 
+ const fpt NORMALIZED_DPI = fpt_fromint(1000);
+ 
++/*
++ * Fractional movement left over from the previous report. Windows keeps one
++ * of these per axis, per mouse; keeping it in the caller's struct (instead of
++ * a file static) is what makes two mice independent of each other.
++ */
++struct accel_carry {
++  fpt x;
++  fpt y;
++};
++
++/*
++ * Bounds for anything a parameter file can hold.
++ *
++ * Without them an out of range value (a negative sensitivity, a zero DPI, a
++ * cap below 1) either freezes the pointer or inverts an axis, because the
++ * curve maths happily produces negative and zero gains. Values are clamped
++ * rather than rejected so a half written parameter set still moves the mouse.
++ */
++#define MACCEL_MAX_SENS_MULT fpt_rconst(16.0)
++#define MACCEL_MAX_YX_RATIO fpt_rconst(16.0)
++#define MACCEL_MAX_ACCEL fpt_rconst(128.0)
++#define MACCEL_MAX_OFFSET fpt_rconst(1000.0)
++#define MACCEL_MAX_OUTPUT_CAP fpt_rconst(64.0)
++#define MACCEL_MAX_TOTAL_SENS fpt_rconst(64.0)
++#define MACCEL_MIN_SENS_MULT fpt_rconst(0.01)
++/* Physically impossible for one report; guards fixed point overflow. */
++#define MACCEL_MAX_INPUT 4096
++
++static inline fpt fpt_clamp(fpt value, fpt low, fpt high) {
++  if (value < low)
++    return low;
++  if (value > high)
++    return high;
++  return value;
++}
++
++static inline void sanitize_accel_args(struct accel_args *args) {
++  if (args->input_dpi <= 0)
++    args->input_dpi = NORMALIZED_DPI;
++  /* A DPI below 1 makes 1000/dpi large enough to overflow fixed point. */
++  if (args->input_dpi < FIXEDPT_ONE)
++    args->input_dpi = FIXEDPT_ONE;
++  if (args->input_dpi > fpt_rconst(100000.0))
++    args->input_dpi = fpt_rconst(100000.0);
++  if (args->angle_rotation_deg != 0) {
++    /* Keep the sine/cosine arguments finite and small. */
++    args->angle_rotation_deg =
++        fpt_clamp(args->angle_rotation_deg, fpt_rconst(-360.0),
++                  fpt_rconst(360.0));
++  }
++  args->sens_mult = fpt_clamp(args->sens_mult, MACCEL_MIN_SENS_MULT,
++                              MACCEL_MAX_SENS_MULT);
++  args->yx_ratio =
++      fpt_clamp(args->yx_ratio, MACCEL_MIN_SENS_MULT, MACCEL_MAX_YX_RATIO);
++
++  switch (args->tag) {
++  case linear: {
++    struct linear_curve_args *linear = &args->args.linear;
++    linear->accel = fpt_clamp(linear->accel, 0, MACCEL_MAX_ACCEL);
++    linear->offset = fpt_clamp(linear->offset, 0, MACCEL_MAX_OFFSET);
++    if (linear->output_cap > 0)
++      linear->output_cap = fpt_clamp(linear->output_cap, FIXEDPT_ONE,
++                                     MACCEL_MAX_OUTPUT_CAP);
++    break;
++  }
++  case natural: {
++    /*
++     * decay_rate <= 0 and limit <= 1 already mean "no acceleration" in
++     * __natural_sens_fun(), and its only division is by fpt_abs(limit),
++     * which is guarded there. Denormal values just below the limits make the
++     * reciprocal blow up, so keep them off the edge.
++     */
++    struct natural_curve_args *natural = &args->args.natural;
++    if (natural->decay_rate > 0 &&
++        natural->decay_rate < fpt_rconst(0.001))
++      natural->decay_rate = fpt_rconst(0.001);
++    if (natural->limit > FIXEDPT_ONE &&
++        natural->limit < fpt_rconst(1.001))
++      natural->limit = fpt_rconst(1.001);
++    natural->offset = fpt_clamp(natural->offset, 0, MACCEL_MAX_OFFSET);
++    break;
++  }
++  case synchronous: {
++    struct synchronous_curve_args *sync = &args->args.synchronous;
++    if (sync->gamma <= 0)
++      sync->gamma = FIXEDPT_ONE;
++    sync->gamma = fpt_clamp(sync->gamma, fpt_rconst(0.001), fpt_rconst(8.0));
++    sync->smooth = fpt_clamp(sync->smooth, 0, FIXEDPT_ONE);
++    /* ln(1) == 0 would divide by zero inside the curve. */
++    if (sync->motivity <= fpt_rconst(1.01))
++      sync->motivity = fpt_rconst(1.01);
++    sync->motivity = fpt_clamp(sync->motivity, fpt_rconst(1.01),
++                               fpt_rconst(16.0));
++    if (sync->sync_speed <= fpt_rconst(0.01))
++      sync->sync_speed = fpt_rconst(0.01);
++    break;
++  }
++  case no_accel:
++  default:
++    break;
++  }
++}
++
+ /**
+  * Calculate the factor by which to multiply the input vector
+  * in order to get the desired output speed.
+@@ -66,10 +169,26 @@
+ 
+ const fpt DEG_TO_RAD_FACTOR = fpt_xdiv(FIXEDPT_PI, fpt_rconst(180));
+ 
+-static inline void f_accelerate(int *x, int *y, fpt time_interval_ms,
+-                                struct accel_args args) {
+-  static fpt carry_x = 0;
+-  static fpt carry_y = 0;
++static inline void f_accelerate_ctx(int *x, int *y, fpt time_interval_ms,
++                                    struct accel_args args,
++                                    struct accel_carry *carry) {
++  /*
++   * No usable interval (two reports in the same clock tick, or a caller that
++   * passed zero): leave the movement untouched instead of dividing by zero.
++   */
++  if (time_interval_ms <= 0)
++    return;
++
++  sanitize_accel_args(&args);
++
++  if (*x > MACCEL_MAX_INPUT)
++    *x = MACCEL_MAX_INPUT;
++  else if (*x < -MACCEL_MAX_INPUT)
++    *x = -MACCEL_MAX_INPUT;
++  if (*y > MACCEL_MAX_INPUT)
++    *y = MACCEL_MAX_INPUT;
++  else if (*y < -MACCEL_MAX_INPUT)
++    *y = -MACCEL_MAX_INPUT;
+ 
+   fpt dx = fpt_fromint(*x);
+   fpt dy = fpt_fromint(*y);
+@@ -114,14 +233,16 @@
+ 
+   fpt speed_in = input_speed(dx, dy, time_interval_ms);
+   struct vector sens = sensitivity(speed_in, args);
++  sens.x = fpt_clamp(sens.x, 0, MACCEL_MAX_TOTAL_SENS);
++  sens.y = fpt_clamp(sens.y, 0, MACCEL_MAX_TOTAL_SENS);
+   dbg("scale x                    %s", fptoa(sens.x));
+   dbg("scale y                    %s", fptoa(sens.y));
+ 
+   fpt dx_out = fpt_mul(dx, sens.x);
+   fpt dy_out = fpt_mul(dy, sens.y);
+ 
+-  dx_out = fpt_add(dx_out, carry_x);
+-  dy_out = fpt_add(dy_out, carry_y);
++  dx_out = fpt_add(dx_out, carry->x);
++  dy_out = fpt_add(dy_out, carry->y);
+ 
+   dbg("out: x                     %s", fptoa(dx_out));
+   dbg("out: y                     %s", fptoa(dy_out));
+@@ -131,10 +252,18 @@
+ 
+   dbg("out (int conversion)      (%d, %d)", *x, *y);
+ 
+-  carry_x = fpt_sub(dx_out, fpt_fromint(*x));
+-  carry_y = fpt_sub(dy_out, fpt_fromint(*y));
++  carry->x = fpt_sub(dx_out, fpt_fromint(*x));
++  carry->y = fpt_sub(dy_out, fpt_fromint(*y));
++}
+ 
+-  dbg("carry                     (%s, %s)", fptoa(carry_x), fptoa(carry_x));
++/*
++ * Single state convenience wrapper, kept for the userspace tests and for
++ * callers that only ever accelerate one device.
++ */
++static inline void f_accelerate(int *x, int *y, fpt time_interval_ms,
++                                struct accel_args args) {
++  static struct accel_carry carry;
++  f_accelerate_ctx(x, y, time_interval_ms, args, &carry);
+ }
+ 
+ #endif
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel_k.h driver/accel_k.h
+--- /tmp/opencode/maccel-up/driver/accel_k.h	2026-12-10 15:57:45.057753569 +0700
++++ driver/accel_k.h	2026-12-10 16:09:35.156855569 +0700
+@@ -8,36 +8,96 @@
+ #include "linux/ktime.h"
+ #include "params.h"
+ #include "speed.h"
++#include <linux/types.h>
++
++/*
++ * Everything that has to be remembered between two reports of one mouse:
++ * the fractional carry, the timestamp of the previous report, and the
++ * pointer to the REL_X/REL_Y values of the report currently being parsed.
++ *
++ * Upstream keeps all of this in file statics. That works for a single mouse
++ * and falls apart with two: they share one timestamp and one carry, so the
++ * second device's speed is measured against the first device's report and
++ * the leftover fractions are added to the wrong cursor. Worse, the frame
++ * pointers are shared across CPUs.
++ */
++struct maccel_runtime {
++  struct accel_carry carry;
++  u64 last_report_ns;
++  bool primed;
++
++  /* Pointers into the event buffer of the frame being assembled. */
++  int *x;
++  int *y;
++
++  /* Synthetic cross-axis storage, used by angle rotation (>= 6.11). */
++  bool injected_x;
++  bool injected_y;
++  int synthetic_x;
++  int synthetic_y;
++};
++
++static inline void maccel_runtime_reset_frame(struct maccel_runtime *rt) {
++  rt->x = NULL;
++  rt->y = NULL;
++  rt->injected_x = false;
++  rt->injected_y = false;
++  rt->synthetic_x = 0;
++  rt->synthetic_y = 0;
++}
++
++static inline void maccel_runtime_init(struct maccel_runtime *rt) {
++  rt->carry.x = 0;
++  rt->carry.y = 0;
++  rt->last_report_ns = 0;
++  rt->primed = false;
++  maccel_runtime_reset_frame(rt);
++}
++
++/*
++ * A dropped frame means the input core discarded events we never saw, so the
++ * time since the last report and the leftover carry no longer describe the
++ * movement. Start over instead of applying a bogus speed to the next frame.
++ */
++static inline void maccel_runtime_reset(struct maccel_runtime *rt) {
++  rt->carry.x = 0;
++  rt->carry.y = 0;
++  rt->primed = false;
++  maccel_runtime_reset_frame(rt);
++}
+ 
+ static struct accel_args collect_args(void) {
+   struct accel_args accel = {0};
+ 
+-  enum accel_mode mode = PARAM_MODE;
++  enum accel_mode mode = (enum accel_mode)PARAM_MODE;
++  if (mode > no_accel)
++    mode = no_accel;
+   accel.tag = mode;
+ 
+-  accel.sens_mult = atofp(PARAM_SENS_MULT);
+-  accel.yx_ratio = atofp(PARAM_YX_RATIO);
+-  accel.input_dpi = atofp(PARAM_INPUT_DPI);
+-  accel.angle_rotation_deg = atofp(PARAM_ANGLE_ROTATION);
++  /* Already parsed and validated by the parameter layer: no string work. */
++  accel.sens_mult = maccel_SENS_MULT;
++  accel.yx_ratio = maccel_YX_RATIO;
++  accel.input_dpi = maccel_INPUT_DPI;
++  accel.angle_rotation_deg = maccel_ANGLE_ROTATION;
+ 
+   switch (mode) {
+   case synchronous: {
+-    accel.args.synchronous.gamma = atofp(PARAM_GAMMA);
+-    accel.args.synchronous.smooth = atofp(PARAM_SMOOTH);
+-    accel.args.synchronous.motivity = atofp(PARAM_MOTIVITY);
+-    accel.args.synchronous.sync_speed = atofp(PARAM_SYNC_SPEED);
++    accel.args.synchronous.gamma = maccel_GAMMA;
++    accel.args.synchronous.smooth = maccel_SMOOTH;
++    accel.args.synchronous.motivity = maccel_MOTIVITY;
++    accel.args.synchronous.sync_speed = maccel_SYNC_SPEED;
+     break;
+   }
+   case natural: {
+-    accel.args.natural.decay_rate = atofp(PARAM_DECAY_RATE);
+-    accel.args.natural.offset = atofp(PARAM_OFFSET);
+-    accel.args.natural.limit = atofp(PARAM_LIMIT);
++    accel.args.natural.decay_rate = maccel_DECAY_RATE;
++    accel.args.natural.offset = maccel_OFFSET;
++    accel.args.natural.limit = maccel_LIMIT;
+     break;
+   }
+   case linear: {
+-    accel.args.linear.accel = atofp(PARAM_ACCEL);
+-    accel.args.linear.offset = atofp(PARAM_OFFSET);
+-    accel.args.linear.output_cap = atofp(PARAM_OUTPUT_CAP);
++    accel.args.linear.accel = maccel_ACCEL;
++    accel.args.linear.offset = maccel_OFFSET;
++    accel.args.linear.output_cap = maccel_OUTPUT_CAP;
+     break;
+   }
+   case no_accel:
+@@ -53,35 +113,46 @@
+ const fpt UNIT_PER_MS = fpt_rconst(1000); // 1 thousand microsends
+ #endif
+ 
+-static inline void accelerate(int *x, int *y) {
+-  dbg("FIXEDPT_BITS = %d", FIXEDPT_BITS);
++/* Longest interval we believe; anything above is treated as idle. */
++#define MACCEL_MAX_INTERVAL_NS 1000000000ULL
++/* Shortest interval, so distance/time cannot overflow fixed point. */
++#define MACCEL_MIN_INTERVAL_NS 100ULL
++
++static inline void accelerate_ctx(int *x, int *y,
++                                  struct maccel_runtime *rt) {
++  const u64 now = ktime_get_ns();
++
++  if (!rt->primed) {
++    /* First report of this device: no interval to measure yet, pass it
++     * through unchanged instead of inventing a speed from a huge delta. */
++    rt->primed = true;
++    rt->last_report_ns = now;
++    return;
++  }
+ 
+-  static ktime_t last_time;
+-  ktime_t now = ktime_get();
++  u64 delta_ns = now - rt->last_report_ns;
++  rt->last_report_ns = now;
+ 
+-#if FIXEDPT_BITS == 64
+-  s64 unit_time = ktime_to_ns(now - last_time);
+-  dbg("ktime interval -> now (%llu) vs last_ktime (%llu), diff = %llins", now,
+-      last_time, unit_time);
+-#else
+-  s64 unit_time = ktime_to_us(now - last_time);
+-  dbg("ktime interval -> now (%llu) vs last_ktime (%llu), diff = %llius", now,
+-      last_time, unit_time);
+-#endif
+-  last_time = now;
++  if (delta_ns == 0)
++    return; /* two reports within one clock tick; leave it exact */
+ 
+-  fpt _unit_time = fpt_fromint(unit_time);
+-  fpt millisecond = fpt_div(_unit_time, UNIT_PER_MS);
++  if (delta_ns < MACCEL_MIN_INTERVAL_NS)
++    delta_ns = MACCEL_MIN_INTERVAL_NS;
+ 
+-#if FIXEDPT_BITS == 64
+-  dbg("ktime interval -> converting to ns: %lluns -> %sms", unit_time,
+-      fptoa(millisecond));
+-#else
+-  dbg("ktime interval, converting to us: %lluus -> %sms", unit_time,
+-      fptoa(millisecond));
+-#endif
++  if (delta_ns > MACCEL_MAX_INTERVAL_NS)
++    delta_ns = MACCEL_MAX_INTERVAL_NS;
++
++  fpt millisecond =
++      fpt_div(fpt_fromint((fptd)delta_ns), UNIT_PER_MS);
+ 
+-  return f_accelerate(x, y, millisecond, collect_args());
++  dbg("ktime interval -> %lluns -> %sms", delta_ns, fptoa(millisecond));
++
++  f_accelerate_ctx(x, y, millisecond, collect_args(), &rt->carry);
++}
++
++static inline void accelerate(int *x, int *y) {
++  static struct maccel_runtime legacy_runtime;
++  accelerate_ctx(x, y, &legacy_runtime);
+ }
+ 
+ #endif // !_ACCELK_H_
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/fixedptc.h driver/fixedptc.h
+--- /tmp/opencode/maccel-up/driver/fixedptc.h	2026-12-10 15:57:45.057753569 +0700
++++ driver/fixedptc.h	2026-12-10 16:09:49.805144911 +0700
+@@ -150,6 +150,26 @@
+ static inline fpt div128_s64_s64(fpt dividend, fpt divisor) {
+   if (divisor == 0)
+     return 0;
++
++  /*
++   * The idivq below traps (#DE in the kernel, SIGFPE in userspace) when the
++   * quotient does not fit in 64 bits. Whether it fits is decided by
++   * |dividend| < |divisor| * 2^31, because the result is
++   * (dividend << 32) / divisor. Check that first and saturate instead of
++   * taking down the machine; a miss here used to be a kernel oops.
++   */
++  const uint64_t abs_dividend =
++      dividend < 0 ? ~(uint64_t)dividend + 1 : (uint64_t)dividend;
++  const uint64_t abs_divisor =
++      divisor < 0 ? ~(uint64_t)divisor + 1 : (uint64_t)divisor;
++
++  if (abs_divisor <= ((~(uint64_t)0) >> 31) &&
++      abs_dividend >= (abs_divisor << 31)) {
++    const fpt max_value = (fpt)((~(uint64_t)0) >> 1);
++    const int negative = (dividend < 0) != (divisor < 0);
++    return negative ? -max_value - 1 : max_value;
++  }
++
+   fpt high = dividend >> FIXEDPT_FBITS;
+   fpt low = dividend << FIXEDPT_FBITS;
+ 
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/input_handler.h driver/input_handler.h
+--- /tmp/opencode/maccel-up/driver/input_handler.h	2026-12-10 15:57:45.057753569 +0700
++++ driver/input_handler.h	2026-12-10 16:03:10.116108238 +0700
+@@ -2,6 +2,7 @@
+ #include "linux/input.h"
+ #include "mouse_move.h"
+ #include <linux/hid.h>
++#include <linux/slab.h>
+ #include <linux/version.h>
+ 
+ #if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 11, 0))
+@@ -11,8 +12,7 @@
+ #endif
+ 
+ static inline bool rotation_is_enabled(void) {
+-  /* Fast check: the default is "0", so skip atofp unless the string differs */
+-  return PARAM_ANGLE_ROTATION[0] != '0' || PARAM_ANGLE_ROTATION[1] != '\0';
++  return maccel_ANGLE_ROTATION != 0;
+ }
+ 
+ /*
+@@ -21,17 +21,29 @@
+  * through the `value_ptr` of each collected event.
+  */
+ static void event(struct input_handle *handle, struct input_value *value_ptr) {
+-  /* printk(KERN_INFO "type %d, code %d, value %d", type, code, value); */
++  struct maccel_runtime *rt = handle->private;
+ 
+   switch (value_ptr->type) {
+   case EV_REL: {
+     dbg("EV_REL => code %d, value %d", value_ptr->code, value_ptr->value);
+-    update_mouse_move(value_ptr);
++    rt_update_mouse_move(rt, value_ptr);
+     return;
+   }
+   case EV_SYN: {
+-    int x = get_x(MOVEMENT);
+-    int y = get_y(MOVEMENT);
++    /*
++     * SYN_DROPPED means the input core threw away events we never saw. Any
++     * axis pointer we hold from the current frame may already be gone, and
++     * the time since the last report no longer matches the movement.
++     */
++    if (value_ptr->code == SYN_DROPPED) {
++      maccel_runtime_reset(rt);
++      return;
++    }
++    if (value_ptr->code != SYN_REPORT)
++      return;
++
++    int x = rt_get_x(rt);
++    int y = rt_get_y(rt);
+     if (x || y) {
+       dbg("EV_SYN => code %d", value_ptr->code);
+ 
+@@ -47,18 +59,25 @@
+        */
+ #if __cleanup_events
+       if (rotation_is_enabled()) {
+-        ensure_axes_for_rotation();
++        rt_ensure_axes_for_rotation(rt);
+       }
+ #endif
+ 
+-      accelerate(&x, &y);
++      accelerate_ctx(&x, &y, rt);
+       dbg("accelerated -> (%d, %d)", x, y);
+-      set_x_move(x);
+-      set_y_move(y);
+-
+-      clear_mouse_move();
++      rt_set_x(rt, x);
++      rt_set_y(rt, y);
+     }
+ 
++    /*
++     * Always clear the frame, even when both axes were zero.
++     *
++     * Upstream only clears it after a non-zero frame, so a report carrying
++     * REL_X=0 or REL_Y=0 leaves the other pointer aimed at the previous
++     * report's stack buffer; the next single-axis report then writes the
++     * accelerated value through that dangling pointer.
++     */
++    maccel_runtime_reset_frame(rt);
+     return;
+   }
+   default:
+@@ -104,6 +123,7 @@
+    * behavior — the kernel won't deliver them and may behave erratically.
+    */
+   {
++    struct maccel_runtime *rt = handle->private;
+     struct input_value *syn_pos = NULL;
+     unsigned int max = handle->dev->max_vals;
+ 
+@@ -113,30 +133,31 @@
+         syn_pos = v;
+     }
+ 
+-    if (injected_x && synthetic_x_val != NONE_EVENT_VALUE && _count < max) {
++    if (rt->injected_x && rt->synthetic_x != NONE_EVENT_VALUE && _count < max) {
+       if (syn_pos) {
+         /* Shift SYN_REPORT and everything after it forward by one */
+         memmove(syn_pos + 1, syn_pos, (end - syn_pos) * sizeof(*syn_pos));
+         syn_pos->type = EV_REL;
+         syn_pos->code = REL_X;
+-        syn_pos->value = synthetic_x_val;
++        syn_pos->value = rt->synthetic_x;
+         syn_pos++;
+         end++;
+         _count++;
+       }
+-      dbg("rotation: injected synthetic REL_X = %d", synthetic_x_val);
++      dbg("rotation: injected synthetic REL_X = %d", rt->synthetic_x);
+     }
+ 
+-    if (injected_y && synthetic_y_val != NONE_EVENT_VALUE && _count < max) {
++    if (rt->injected_y && rt->synthetic_y != NONE_EVENT_VALUE && _count < max) {
+       if (syn_pos) {
++        /* Shift SYN_REPORT and everything after it forward by one */
+         memmove(syn_pos + 1, syn_pos, (end - syn_pos) * sizeof(*syn_pos));
+         syn_pos->type = EV_REL;
+         syn_pos->code = REL_Y;
+-        syn_pos->value = synthetic_y_val;
++        syn_pos->value = rt->synthetic_y;
+         end++;
+         _count++;
+       }
+-      dbg("rotation: injected synthetic REL_Y = %d", synthetic_y_val);
++      dbg("rotation: injected synthetic REL_Y = %d", rt->synthetic_y);
+     }
+   }
+ #endif
+@@ -176,19 +197,29 @@
+ static int maccel_connect(struct input_handler *handler, struct input_dev *dev,
+                           const struct input_device_id *id) {
+   struct input_handle *handle;
++  struct maccel_runtime *runtime;
+   int error;
+ 
+-  handle = kzalloc(sizeof(struct input_handle), GFP_KERNEL);
+-  if (!handle)
++  runtime = kzalloc(sizeof(*runtime), GFP_KERNEL);
++  if (!runtime)
+     return -ENOMEM;
+ 
++  handle = kzalloc(sizeof(*handle), GFP_KERNEL);
++  if (!handle) {
++    kfree(runtime);
++    return -ENOMEM;
++  }
++
++  maccel_runtime_init(runtime);
++
+   handle->dev = input_get_device(dev);
+   handle->handler = handler;
+   handle->name = "maccel";
++  handle->private = runtime;
+ 
+   error = input_register_handle_head(handle);
+   if (error)
+-    goto err_free_mem;
++    goto err_free_runtime;
+ 
+   error = input_open_device(handle);
+   if (error)
+@@ -205,20 +236,35 @@
+ err_unregister_handle:
+   input_unregister_handle(handle);
+ 
+-err_free_mem:
++err_free_runtime:
++  kfree(handle->private);
++  input_put_device(handle->dev);
+   kfree(handle);
+   return error;
+ }
+ 
+ static void maccel_disconnect(struct input_handle *handle) {
++  void *runtime = handle->private;
++
+   input_close_device(handle);
+   input_unregister_handle(handle);
++  kfree(runtime);
++  input_put_device(handle->dev);
+   kfree(handle);
+ }
+ 
++/*
++ * Relative pointer devices only.
++ *
++ * Upstream matches every device with EV_REL, which includes wheel-only nodes,
++ * relative gamepads and rotary encoders. Requiring BTN_LEFT means the handler
++ * only ever attaches to something that can actually move a pointer, so no
++ * unrelated device gets put behind the curve.
++ */
+ static const struct input_device_id my_ids[] = {
+-    {.flags = INPUT_DEVICE_ID_MATCH_EVBIT,
+-     .evbit = {BIT_MASK(EV_REL)}}, // Match all relative pointer values
++    {.flags = INPUT_DEVICE_ID_MATCH_EVBIT | INPUT_DEVICE_ID_MATCH_KEYBIT,
++     .evbit = {BIT_MASK(EV_REL)},
++     .keybit = {[BIT_WORD(BTN_LEFT)] = BIT_MASK(BTN_LEFT)}},
+     {},
+ };
+ 
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/maccel.c driver/maccel.c
+--- /tmp/opencode/maccel-up/driver/maccel.c	2026-12-10 15:57:45.057753569 +0700
++++ driver/maccel.c	2026-12-10 16:13:13.269188592 +0700
+@@ -30,6 +30,7 @@
+ MODULE_LICENSE("GPL");
+ MODULE_AUTHOR("Gnarus-G");
+ MODULE_DESCRIPTION("Mouse acceleration driver.");
++MODULE_VERSION("0.6.0-cachy1");
+ 
+ module_init(driver_initialization);
+ module_exit(driver_exit);
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/mouse_move.h driver/mouse_move.h
+--- /tmp/opencode/maccel-up/driver/mouse_move.h	2026-12-10 15:57:45.057753569 +0700
++++ driver/mouse_move.h	2026-12-10 16:02:48.057050071 +0700
+@@ -1,35 +1,28 @@
++#ifndef _MOUSE_MOVE_H_
++#define _MOUSE_MOVE_H_
++
++#include "accel_k.h"
+ #include "dbg.h"
+ #include "linux/input.h"
+ #include <linux/stddef.h>
+ 
+ #define NONE_EVENT_VALUE 0
+ 
+-typedef struct {
+-  int *x;
+-  int *y;
+-} mouse_move;
+-
+-static mouse_move MOVEMENT = {.x = NULL, .y = NULL};
+-
+ /*
+- * Track whether we injected synthetic storage for a missing axis.
+- * When rotation is active and the mouse only reports one axis (e.g. pure
+- * horizontal movement -> only REL_X), we need a place for f_accelerate
+- * to write the rotated cross-axis component. These synthetic values
+- * are later injected into the event stream by maccel_events().
++ * The REL_X/REL_Y values of the frame being assembled live inside the event
++ * array that the input core passes to maccel_events(). These helpers keep
++ * pointers to them in the per device runtime, never in a global, so two mice
++ * cannot splice their axes together.
+  */
+-static bool injected_x = false;
+-static bool injected_y = false;
+-static int synthetic_x_val = 0;
+-static int synthetic_y_val = 0;
+ 
+-static inline void update_mouse_move(struct input_value *value) {
++static inline void rt_update_mouse_move(struct maccel_runtime *rt,
++                                        struct input_value *value) {
+   switch (value->code) {
+   case REL_X:
+-    MOVEMENT.x = &value->value;
++    rt->x = &value->value;
+     break;
+   case REL_Y:
+-    MOVEMENT.y = &value->value;
++    rt->y = &value->value;
+     break;
+   default:
+     dbg("bad movement input_value: (code, value) = (%d, %d)", value->code,
+@@ -37,32 +30,28 @@
+   }
+ }
+ 
+-static inline int get_x(mouse_move movement) {
+-  if (movement.x == NULL) {
++static inline int rt_get_x(struct maccel_runtime *rt) {
++  if (rt->x == NULL)
+     return NONE_EVENT_VALUE;
+-  }
+-  return *movement.x;
++  return *rt->x;
+ }
+ 
+-static inline int get_y(mouse_move movement) {
+-  if (movement.y == NULL) {
++static inline int rt_get_y(struct maccel_runtime *rt) {
++  if (rt->y == NULL)
+     return NONE_EVENT_VALUE;
+-  }
+-  return *movement.y;
++  return *rt->y;
+ }
+ 
+-static inline void set_x_move(int value) {
+-  if (MOVEMENT.x == NULL) {
++static inline void rt_set_x(struct maccel_runtime *rt, int value) {
++  if (rt->x == NULL)
+     return;
+-  }
+-  *MOVEMENT.x = value;
++  *rt->x = value;
+ }
+ 
+-static inline void set_y_move(int value) {
+-  if (MOVEMENT.y == NULL) {
++static inline void rt_set_y(struct maccel_runtime *rt, int value) {
++  if (rt->y == NULL)
+     return;
+-  }
+-  *MOVEMENT.y = value;
++  *rt->y = value;
+ }
+ 
+ /*
+@@ -70,24 +59,19 @@
+  * point the missing axis to synthetic storage so f_accelerate can
+  * write the rotated component into it.
+  */
+-static inline void ensure_axes_for_rotation(void) {
+-  if (MOVEMENT.x == NULL) {
+-    synthetic_x_val = 0;
+-    MOVEMENT.x = &synthetic_x_val;
+-    injected_x = true;
++static inline void rt_ensure_axes_for_rotation(struct maccel_runtime *rt) {
++  if (rt->x == NULL) {
++    rt->synthetic_x = 0;
++    rt->x = &rt->synthetic_x;
++    rt->injected_x = true;
+     dbg("rotation: injecting synthetic REL_X storage (x=%d)", 0);
+   }
+-  if (MOVEMENT.y == NULL) {
+-    synthetic_y_val = 0;
+-    MOVEMENT.y = &synthetic_y_val;
+-    injected_y = true;
++  if (rt->y == NULL) {
++    rt->synthetic_y = 0;
++    rt->y = &rt->synthetic_y;
++    rt->injected_y = true;
+     dbg("rotation: injecting synthetic REL_Y storage (y=%d)", 0);
+   }
+ }
+ 
+-static inline void clear_mouse_move(void) {
+-  MOVEMENT.x = NULL;
+-  MOVEMENT.y = NULL;
+-  injected_x = false;
+-  injected_y = false;
+-}
++#endif // !_MOUSE_MOVE_H_
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/params.h driver/params.h
+--- /tmp/opencode/maccel-up/driver/params.h	2026-12-10 15:57:45.057753569 +0700
++++ driver/params.h	2026-12-10 16:17:22.060502205 +0700
+@@ -3,83 +3,162 @@
+ 
+ #include "accel/mode.h"
+ #include "fixedptc.h"
+-#include "linux/moduleparam.h"
++#include <linux/kernel.h>
++#include <linux/moduleparam.h>
++#include <linux/string.h>
++#include <linux/sysfs.h>
++#include <linux/types.h>
+ 
+ #define RW_USER_GROUP 0664
+ 
+-#define PARAM(param, default_value, desc)                                      \
+-  char *PARAM_##param = #default_value;                                        \
+-  module_param_named(param, PARAM_##param, charp, RW_USER_GROUP);              \
++/*
++ * Parameters are fixed point numbers stored in the kernel, not strings.
++ *
++ * Upstream keeps them as `charp` and re-parses every string with atofp() on
++ * every single mouse report. Parsing here, once per sysfs write, takes that
++ * work out of the input hot path and lets us reject malformed values instead
++ * of feeding them to the acceleration code.
++ *
++ * The sysfs ABI is unchanged: the CLI writes a raw fixed point integer
++ * (e.g. 644245094 == 0.15 * 2^32) and reads one back. A decimal form such as
++ * "0.15" is also accepted, because it cannot be confused with a raw value.
++ */
++static int maccel_fpt_set(const char *val, const struct kernel_param *kp);
++static int maccel_fpt_get(char *buffer, const struct kernel_param *kp);
++
++static const struct kernel_param_ops maccel_fpt_ops = {
++    .set = maccel_fpt_set,
++    .get = maccel_fpt_get,
++};
++
++static int parse_fpt(const char *s, fpt *out) {
++  bool negative = false;
++  bool fractional = false;
++  u64 whole = 0;
++  u64 fraction = 0;
++  u64 scale = 1;
++  int digits = 0;
++  int fraction_digits = 0;
++
++  while (*s == ' ' || *s == '\t')
++    s++;
++
++  if (*s == '-') {
++    negative = true;
++    s++;
++  } else if (*s == '+') {
++    s++;
++  }
++
++  for (; *s != '\0'; s++) {
++    const char c = *s;
++
++    if (c == '\n' || c == ' ' || c == '\t')
++      break;
++
++    if (c == '.') {
++      if (fractional)
++        return -EINVAL;
++      fractional = true;
++      continue;
++    }
++
++    if (c < '0' || c > '9')
++      return -EINVAL;
++
++    digits++;
++
++    if (!fractional) {
++      if (whole > (U64_MAX - 9) / 10)
++        return -ERANGE;
++      whole = whole * 10 + (u64)(c - '0');
++    } else if (fraction_digits < 9) {
++      fraction = fraction * 10 + (u64)(c - '0');
++      scale *= 10;
++      fraction_digits++;
++    }
++  }
++
++  if (digits == 0)
++    return -EINVAL;
++
++  fpt parsed;
++
++  if (fractional) {
++    /* A human readable decimal, e.g. "0.15". */
++    if (whole > (u64)INT_MAX)
++      return -ERANGE;
++    parsed = fpt_fromint((fpt)whole);
++    if (scale > 1)
++      parsed = fpt_add(parsed, fpt_div(fpt_fromint((fpt)fraction),
++                                       fpt_fromint((fpt)scale)));
++  } else {
++    /* Already fixed point, as written by maccel-cli. */
++    parsed = (fpt)whole;
++  }
++
++  *out = negative ? -parsed : parsed;
++  return 0;
++}
++
++static int maccel_fpt_set(const char *val, const struct kernel_param *kp) {
++  fpt parsed;
++
++  const int error = parse_fpt(val, &parsed);
++  if (error)
++    return error;
++
++  *(fpt *)kp->arg = parsed;
++  return 0;
++}
++
++static int maccel_fpt_get(char *buffer, const struct kernel_param *kp) {
++  return sysfs_emit(buffer, "%lld\n", (long long)*(fpt *)kp->arg);
++}
++
++#define FPT_PARAM(param, default_value, desc)                                  \
++  static fpt maccel_##param = (default_value);                                 \
++  module_param_cb(param, &maccel_fpt_ops, &maccel_##param, RW_USER_GROUP);     \
+   MODULE_PARM_DESC(param, desc);
+ 
+-#if FIXEDPT_BITS == 64
+-PARAM(
+-    SENS_MULT, 4294967296, // 1 << 32
+-    "A factor applied by the sensitivity calculation after ACCEL is applied.");
+-PARAM(YX_RATIO, 4294967296, // 1 << 32
+-      "A factor (Y/X) by which the final sensitivity calculated is multiplied "
+-      "to produce the sensitivity applied to the Y axis.");
+-PARAM(INPUT_DPI, 4294967296000, // 1000 << 32
+-       "The DPI of the mouse, used to normalize input to 1000 DPI equivalent "
+-       "for consistent acceleration across different mice.");
+-#else
+-PARAM(SENS_MULT, 65536, // 1 << 16
+-      "A factor applied the sensitivity calculation after ACCEL is applied.");
+-PARAM(YX_RATIO, 65536, // 1 << 16
+-      "A factor (Y/X) by which the final sensitivity calculated is multiplied "
+-      "to produce the sensitivity applied to the Y axis.");
+-PARAM(INPUT_DPI, 65536000, // 1000 << 16
+-       "The DPI of the mouse, used to normalize input to 1000 DPI equivalent "
+-       "for consistent acceleration across different mice.");
+-#endif
+-
+-PARAM(ANGLE_ROTATION, 0,
+-      "Apply rotation (degrees) to the mouse movement input");
+-// For Linear Mode
+-
+-PARAM(ACCEL, 0, "Control the sensitivity calculation.");
+-PARAM(OFFSET, 0, "Input speed threshold (counts/ms) before acceleration begins.");
+-PARAM(OUTPUT_CAP, 0, "Control the maximum sensitivity.");
+-
+-// For Natural Mode
+-
+-#if FIXEDPT_BITS == 64
+-PARAM(DECAY_RATE, 429496730, // 0.1 << 32
+-      "Decay rate of the Natural curve.");
+-PARAM(LIMIT, 6442450944, // 1.5 << 32
+-      "Limit of the Natural curve.");
+-#else
+-PARAM(DECAY_RATE, 6554, // 0.1 << 16
+-      "Decay rate of the Natural curve");
+-PARAM(LIMIT, 98304, // 1.5 << 16
+-      "Limit of the Natural curve");
+-#endif
+-
+-// For Synchronous Mode
+-
+-#if FIXEDPT_BITS == 64
+-PARAM(GAMMA, 4294967296, // 1 << 32
+-      "Control how fast you get from low to fast around the midpoint");
+-PARAM(SMOOTH, 2147483648, // 0.5 << 32
+-      "Control the suddeness of the sensitivity increase.");
+-PARAM(MOTIVITY, 6442450944, // 1.5 << 32
+-      "Set the maximum sensitivity while also setting the minimum to "
+-      "1/MOTIVITY");
+-PARAM(SYNC_SPEED, 21474836480, // 5 << 32
+-      "Set The middle sensitivity between you min and max sensitivity");
+-#else
+-PARAM(GAMMA, 65536, // 1 << 16
+-      "Control how fast you get from low to fast around the midpoint");
+-PARAM(SMOOTH, 32768, // 0.5 << 16
+-      "Control the suddeness of the sensitivity increase.");
+-PARAM(MOTIVITY, 98304, // 1.5 << 16
+-      "Set the maximum sensitivity while also setting the minimum to "
+-      "1/MOTIVITY");
+-PARAM(SYNC_SPEED, 327680, // 5 << 16
+-      "Set The middle sensitivity between you min and max sensitivity");
+-#endif
++FPT_PARAM(SENS_MULT, 4294967296LL,
++          "A factor applied by the sensitivity calculation after ACCEL is "
++          "applied.");
++FPT_PARAM(YX_RATIO, 4294967296LL,
++          "A factor (Y/X) by which the final sensitivity calculated is "
++          "multiplied to produce the sensitivity applied to the Y axis.");
++FPT_PARAM(INPUT_DPI, 4294967296000LL,
++          "The DPI of the mouse, used to normalize input to 1000 DPI "
++          "equivalent for consistent acceleration across different mice.");
++FPT_PARAM(ANGLE_ROTATION, 0,
++          "Apply rotation (degrees) to the mouse movement input");
++
++/* For Linear Mode */
++
++FPT_PARAM(ACCEL, 0, "Control the sensitivity calculation.");
++FPT_PARAM(
++    OFFSET, 0,
++    "Input speed threshold (counts/ms) before acceleration begins.");
++FPT_PARAM(OUTPUT_CAP, 0, "Control the maximum sensitivity.");
++
++/* For Natural Mode */
++
++FPT_PARAM(DECAY_RATE, 429496730LL, "Decay rate of the Natural curve.");
++FPT_PARAM(LIMIT, 6442450944LL, "Limit of the Natural curve.");
++
++/* For Synchronous Mode */
++
++FPT_PARAM(GAMMA, 4294967296LL,
++          "Control how fast you get from low to fast around the midpoint");
++FPT_PARAM(SMOOTH, 2147483648LL,
++          "Control the suddeness of the sensitivity increase.");
++FPT_PARAM(MOTIVITY, 6442450944LL,
++          "Set the maximum sensitivity while also setting the minimum to "
++          "1/MOTIVITY");
++FPT_PARAM(SYNC_SPEED, 21474836480LL,
++          "Set The middle sensitivity between you min and max sensitivity");
+ 
+-// Flags
++/* Flags */
+ #define PARAM_FLAG(param, default_value, desc)                                 \
+   unsigned char PARAM_##param = default_value;                                 \
+   module_param_named(param, PARAM_##param, byte, RW_USER_GROUP);               \
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/speed.h driver/speed.h
+--- /tmp/opencode/maccel-up/driver/speed.h	2026-12-10 15:57:45.057753569 +0700
++++ driver/speed.h	2026-12-10 16:09:06.983263149 +0700
+@@ -11,6 +11,14 @@
+  */
+ static fpt LAST_INPUT_MOUSE_SPEED = 0;
+ 
++/*
++ * Fastest speed any real pointing device produces is on the order of a few
++ * hundred counts/ms. Capping well above that keeps the squared terms in the
++ * curve (and the DPI normalisation) inside 64-bit fixed point, so a corrupt
++ * report cannot overflow the maths into a negative sensitivity.
++ */
++#define MACCEL_MAX_INPUT_SPEED fpt_rconst(16384.0)
++
+ static inline fpt input_speed(fpt dx, fpt dy, fpt time_ms) {
+   if (time_ms <= 0) {
+     LAST_INPUT_MOUSE_SPEED = 0;
+@@ -28,6 +36,10 @@
+   dbg("distance (in)              %s", fptoa(distance));
+ 
+   fpt speed = fpt_div(distance, time_ms);
++  if (speed < 0)
++    speed = 0;
++  if (speed > MACCEL_MAX_INPUT_SPEED)
++    speed = MACCEL_MAX_INPUT_SPEED;
+   LAST_INPUT_MOUSE_SPEED = speed;
+ 
+   dbg("time interval              %s", fptoa(time_ms));
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/tests/stability.test.c driver/tests/stability.test.c
+--- /tmp/opencode/maccel-up/driver/tests/stability.test.c	1970-01-01 08:00:00.000000000 +0800
++++ driver/tests/stability.test.c	2026-12-10 16:07:02.996941086 +0700
+@@ -0,0 +1,242 @@
++#include "../accel.h"
++#include "test_utils.h"
++
++/*
++ * Regression tests for the local stability patch set.
++ *
++ * These cover the failure modes that are not reachable through the snapshot
++ * tests: per-device state leakage, zero intervals, out of range parameters
++ * and fixed point overflow.
++ */
++
++static struct accel_args linear_args(fpt sens_mult, fpt accel, fpt offset,
++                                     fpt cap, fpt dpi) {
++  struct linear_curve_args curve = {
++      .accel = accel, .offset = offset, .output_cap = cap};
++  struct accel_args args = {
++      .sens_mult = sens_mult,
++      .yx_ratio = FIXEDPT_ONE,
++      .input_dpi = dpi,
++      .angle_rotation_deg = 0,
++      .tag = linear,
++      .args = (union __accel_args){.linear = curve},
++  };
++  return args;
++}
++
++static struct accel_args default_args(void) {
++  /* The tuned profile: 1600 DPI, linear, 1x -> ~3.9x cap at 0.6 sens. */
++  return linear_args(fpt_rconst(0.6), fpt_rconst(0.15), 0, fpt_rconst(3.9),
++                     fpt_fromint(1600));
++}
++
++/* A deterministic frame stream with both axes and varying magnitude. */
++static const int FRAME_X[] = {1,  7,  0, 15, -3, 42, 2,  0, -18, 6,
++                              2,  90, 4, 0,  11, -7, 33, 5, 1,   64};
++static const int FRAME_Y[] = {0, 3,  -2, 0,  9,  1,  0, 22, 0,  -5,
++                              4, -8, 12, 9,  0,  0,  2, 41, -1, 7};
++#define FRAMES (int)(sizeof(FRAME_X) / sizeof(FRAME_X[0]))
++
++static void run_frames(struct accel_carry *carry, int out_x[FRAMES],
++                       int out_y[FRAMES]) {
++  for (int i = 0; i < FRAMES; i++) {
++    int x = FRAME_X[i];
++    int y = FRAME_Y[i];
++    f_accelerate_ctx(&x, &y, FIXEDPT_ONE, default_args(), carry);
++    out_x[i] = x;
++    out_y[i] = y;
++  }
++}
++
++/*
++ * Two mice must not see each other. Interleaving A and B through separate
++ * carries has to produce exactly the same numbers as running each alone.
++ */
++TEST carry_is_per_device(void) {
++  int ax[FRAMES], ay[FRAMES], bx[FRAMES], by[FRAMES];
++  int inter_a_x[FRAMES], inter_a_y[FRAMES];
++
++  struct accel_carry solo_a = {0};
++  struct accel_carry solo_b = {0};
++  run_frames(&solo_a, ax, ay);
++  run_frames(&solo_b, bx, by);
++
++  struct accel_carry a = {0};
++  struct accel_carry b = {0};
++  struct accel_carry shared = {0};
++  int shared_x[FRAMES], shared_y[FRAMES];
++  int shared_differs = 0;
++
++  for (int i = 0; i < FRAMES; i++) {
++    int x = FRAME_X[i];
++    int y = FRAME_Y[i];
++    f_accelerate_ctx(&x, &y, FIXEDPT_ONE, default_args(), &a);
++    inter_a_x[i] = x;
++    inter_a_y[i] = y;
++
++    int bx2 = FRAME_X[i] * 3;
++    int by2 = FRAME_Y[i] * 3;
++    f_accelerate_ctx(&bx2, &by2, FIXEDPT_ONE, default_args(), &b);
++
++    /* What upstream does: one carry for every device. */
++    int sx = FRAME_X[i];
++    int sy = FRAME_Y[i];
++    f_accelerate_ctx(&sx, &sy, FIXEDPT_ONE, default_args(), &shared);
++    shared_x[i] = sx;
++    shared_y[i] = sy;
++    int sx2 = FRAME_X[i] * 3;
++    int sy2 = FRAME_Y[i] * 3;
++    f_accelerate_ctx(&sx2, &sy2, FIXEDPT_ONE, default_args(), &shared);
++    if (shared_x[i] != ax[i] || shared_y[i] != ay[i])
++      shared_differs = 1;
++  }
++
++  for (int i = 0; i < FRAMES; i++) {
++    ASSERT_EQm("device A output changed when B moved", ax[i], inter_a_x[i]);
++    ASSERT_EQm("device A output changed when B moved", ay[i], inter_a_y[i]);
++  }
++
++  /* Sanity: the test can actually detect the bug it guards against. */
++  ASSERTm("shared carry should corrupt the interleaved stream",
++          shared_differs == 1);
++
++  PASS();
++}
++
++TEST zero_interval_is_identity(void) {
++  struct accel_carry carry = {0};
++  int x = 17;
++  int y = -9;
++  f_accelerate_ctx(&x, &y, 0, default_args(), &carry);
++  ASSERT_EQ(17, x);
++  ASSERT_EQ(-9, y);
++  PASS();
++}
++
++TEST negative_interval_is_identity(void) {
++  struct accel_carry carry = {0};
++  int x = 17;
++  int y = -9;
++  f_accelerate_ctx(&x, &y, -FIXEDPT_ONE, default_args(), &carry);
++  ASSERT_EQ(17, x);
++  ASSERT_EQ(-9, y);
++  PASS();
++}
++
++/*
++ * INPUT_DPI == 0 used to make the DPI normalization factor zero, which
++ * multiplies every movement by zero: the pointer stops until the parameter
++ * is fixed. It should fall back to the 1000 DPI baseline instead.
++ */
++TEST zero_input_dpi_does_not_freeze(void) {
++  struct accel_carry fixed = {0};
++  struct accel_carry broken = {0};
++
++  int x_fixed = 20, y_fixed = 0;
++  int x_broken = 20, y_broken = 0;
++  const fpt ms = fpt_fromint(1);
++
++  f_accelerate_ctx(&x_fixed, &y_fixed, ms,
++                   linear_args(fpt_rconst(0.6), fpt_rconst(0.15), 0,
++                               fpt_rconst(3.9), fpt_fromint(1000)),
++                   &fixed);
++  f_accelerate_ctx(&x_broken, &y_broken, ms,
++                   linear_args(fpt_rconst(0.6), fpt_rconst(0.15), 0,
++                               fpt_rconst(3.9), 0),
++                   &broken);
++
++  ASSERT_EQ(x_fixed, x_broken);
++  ASSERTm("zero DPI must not zero the movement", x_broken > 0);
++  PASS();
++}
++
++/* A cap below 1 used to produce gain = 1 - |cap - 1|, i.e. < 1 or negative. */
++TEST output_cap_below_one_does_not_invert(void) {
++  struct accel_carry carry = {0};
++  int x = 60;
++  int y = 0;
++  f_accelerate_ctx(
++      &x, &y, fpt_fromint(1),
++      linear_args(FIXEDPT_ONE, fpt_rconst(0.3), 0, fpt_rconst(0.5),
++                  fpt_fromint(1000)),
++      &carry);
++  ASSERTm("cap 0.5 must not slow the pointer below 1x", x >= 60);
++  PASS();
++}
++
++/* Negative acceleration used to be able to reverse an axis. */
++TEST negative_accel_does_not_invert(void) {
++  struct accel_carry carry = {0};
++  int x = 40;
++  int y = 0;
++  f_accelerate_ctx(
++      &x, &y, fpt_fromint(1),
++      linear_args(FIXEDPT_ONE, fpt_rconst(-5.0), 0, 0, fpt_fromint(1000)),
++      &carry);
++  ASSERTm("negative accel must move forward", x >= 40);
++  PASS();
++}
++
++TEST zero_sens_mult_is_clamped(void) {
++  struct accel_carry carry = {0};
++  int x = 100;
++  int y = 0;
++  f_accelerate_ctx(
++      &x, &y, fpt_fromint(1),
++      linear_args(0, 0, 0, 0, fpt_fromint(1000)), &carry);
++  ASSERTm("zero sens_mult must still move the pointer", x > 0);
++  PASS();
++}
++
++/*
++ * A corrupt or hostile device can report absurd deltas. Multiplying them
++ * through the curve used to overflow the 64-bit fixed point value.
++ */
++TEST huge_input_is_clamped(void) {
++  struct accel_carry carry = {0};
++  int x = 2000000000;
++  int y = -2000000000;
++  f_accelerate_ctx(&x, &y, fpt_fromint(1),
++                   linear_args(fpt_rconst(4), fpt_rconst(1), 0,
++                               fpt_rconst(8), fpt_fromint(1000)),
++                   &carry);
++  ASSERTm("positive axis must stay positive", x > 0);
++  ASSERTm("negative axis must stay negative", y < 0);
++  PASS();
++}
++
++/* The curve itself must never exceed the documented 64x safety ceiling. */
++TEST total_sensitivity_is_bounded(void) {
++  for (fpt speed = 1; speed <= 4000; speed += 7) {
++    const fpt ms = fpt_div(fpt_fromint(1), speed);
++    struct accel_carry carry = {0};
++    int x = 1000;
++    int y = 0;
++    f_accelerate_ctx(&x, &y, ms,
++                     linear_args(fpt_rconst(16), fpt_rconst(128), 0,
++                                 fpt_rconst(64), fpt_fromint(1000)),
++                     &carry);
++    ASSERTm("sensitivity exceeded the clamp", x <= 1000 * 64 + 64);
++  }
++  PASS();
++}
++
++SUITE(stability) {
++  RUN_TEST(carry_is_per_device);
++  RUN_TEST(zero_interval_is_identity);
++  RUN_TEST(negative_interval_is_identity);
++  RUN_TEST(zero_input_dpi_does_not_freeze);
++  RUN_TEST(output_cap_below_one_does_not_invert);
++  RUN_TEST(negative_accel_does_not_invert);
++  RUN_TEST(zero_sens_mult_is_clamped);
++  RUN_TEST(huge_input_is_clamped);
++  RUN_TEST(total_sensitivity_is_bounded);
++}
++
++GREATEST_MAIN_DEFS();
++
++int main(int argc, char **argv) {
++  TEST_MAIN_BEGIN();
++  RUN_SUITE(stability);
++  GREATEST_MAIN_END();
++}
