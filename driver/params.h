@@ -11,6 +11,9 @@
 
 #define RW_USER_GROUP 0664
 
+/* Defined in accel_k.h; every accepted write republishes the prepared config. */
+static void refresh_cached_args(void);
+
 /*
  * Parameters are fixed point numbers stored in the kernel, not strings.
  *
@@ -109,6 +112,7 @@ static int maccel_fpt_set(const char *val, const struct kernel_param *kp) {
     return error;
 
   *(fpt *)kp->arg = parsed;
+  refresh_cached_args();
   return 0;
 }
 
@@ -159,9 +163,32 @@ FPT_PARAM(SYNC_SPEED, 21474836480LL,
           "Set The middle sensitivity between you min and max sensitivity");
 
 /* Flags */
+static int maccel_mode_set(const char *val, const struct kernel_param *kp) {
+  unsigned int mode;
+  const int error = kstrtouint(val, 0, &mode);
+
+  if (error)
+    return error;
+  if (mode > no_accel)
+    return -EINVAL;
+
+  *(unsigned char *)kp->arg = (unsigned char)mode;
+  refresh_cached_args();
+  return 0;
+}
+
+static int maccel_mode_get(char *buffer, const struct kernel_param *kp) {
+  return sysfs_emit(buffer, "%u\n", (unsigned int)*(unsigned char *)kp->arg);
+}
+
+static const struct kernel_param_ops maccel_mode_ops = {
+    .set = maccel_mode_set,
+    .get = maccel_mode_get,
+};
+
 #define PARAM_FLAG(param, default_value, desc)                                 \
   unsigned char PARAM_##param = default_value;                                 \
-  module_param_named(param, PARAM_##param, byte, RW_USER_GROUP);               \
+  module_param_cb(param, &maccel_mode_ops, &PARAM_##param, RW_USER_GROUP);     \
   MODULE_PARM_DESC(param, desc);
 
 PARAM_FLAG(MODE, linear, "Desired type of acceleration.");

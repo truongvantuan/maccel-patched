@@ -1,8 +1,8 @@
 # Maintainer: local build for this machine
 pkgname=maccel-dkms
 pkgver=0.6.0
-pkgrel=3
-pkgdesc="Mouse acceleration kernel module (DKMS) with per-device state, validated parameters and a non-crashing hot path"
+pkgrel=4
+pkgdesc="Mouse acceleration kernel module (DKMS) with per-device state, prepared config, validated parameters and a non-crashing hot path"
 arch=('x86_64')
 url="https://github.com/Gnarus-G/maccel"
 license=('GPL-2.0-or-later')
@@ -11,7 +11,7 @@ depends=('dkms' 'glibc' 'libgcc')
 provides=('maccel')
 options=(!debug !lto)
 source=("maccel-cachy-0.6.0.tar.gz")
-sha256sums=('1ec7d7cfebda0cca796200cbcce6ff9a99c89247be3b5851c919fac551f6b548')
+sha256sums=('7f008b76fd80e504584d6959276361b9b30590c454a36929dd4ef45d861bac3e')
 
 package() {
   # Driver sources live at the root of the DKMS source tree.

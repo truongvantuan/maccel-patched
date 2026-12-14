@@ -79,6 +79,7 @@
 #include <linux/stddef.h>
 #include <linux/types.h>
 #else
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #endif
@@ -265,7 +266,7 @@ static inline char *fptoa(const fpt A) {
   return (str);
 }
 
-static fpt atofp(char *num_string) {
+static __attribute__((unused)) fpt atofp(char *num_string) {
   fptu n = 0;
   int sign = 0;
 

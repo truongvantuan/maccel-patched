@@ -86,6 +86,65 @@ static void event(struct input_handle *handle, struct input_value *value_ptr) {
 }
 
 #if __cleanup_events
+/*
+ * Inject synthetic EV_REL events for axes that rotation produced but that
+ * were missing from the original frame. Inserted before SYN_REPORT so
+ * downstream handlers see a valid event sequence.
+ *
+ * Gated to >= 6.11.0 only: on older kernels the handler returns void and
+ * cannot communicate a new event count to the input subsystem. Writing extra
+ * events into the buffer on those kernels is undefined behavior, so the whole
+ * path is compiled out there.
+ *
+ * Out of line and cold: rotation is off by default, so this should not sit in
+ * the instruction stream of the hot report path (upstream PR #127).
+ */
+static noinline __cold unsigned int
+inject_rotation_events(struct input_handle *handle, struct maccel_runtime *rt,
+                       struct input_value *vals, struct input_value *end) {
+  struct input_value *v;
+  struct input_value *syn_pos = NULL;
+  unsigned int count = end - vals;
+  unsigned int max = handle->dev->max_vals;
+
+  /* Find the last SYN_REPORT so we can insert before it */
+  for (v = vals; v != end; v++) {
+    if (v->type == EV_SYN && v->code == SYN_REPORT)
+      syn_pos = v;
+  }
+
+  if (rt->injected_x && rt->synthetic_x != NONE_EVENT_VALUE && count < max) {
+    if (syn_pos) {
+      /* Shift SYN_REPORT and everything after it forward by one */
+      memmove(syn_pos + 1, syn_pos, (end - syn_pos) * sizeof(*syn_pos));
+      syn_pos->type = EV_REL;
+      syn_pos->code = REL_X;
+      syn_pos->value = rt->synthetic_x;
+      syn_pos++;
+      end++;
+      count++;
+    }
+    dbg("rotation: injected synthetic REL_X = %d", rt->synthetic_x);
+  }
+
+  if (rt->injected_y && rt->synthetic_y != NONE_EVENT_VALUE && count < max) {
+    if (syn_pos) {
+      /* Shift SYN_REPORT and everything after it forward by one */
+      memmove(syn_pos + 1, syn_pos, (end - syn_pos) * sizeof(*syn_pos));
+      syn_pos->type = EV_REL;
+      syn_pos->code = REL_Y;
+      syn_pos->value = rt->synthetic_y;
+      end++;
+      count++;
+    }
+    dbg("rotation: injected synthetic REL_Y = %d", rt->synthetic_y);
+  }
+
+  return count;
+}
+#endif
+
+#if __cleanup_events
 static unsigned int maccel_events(struct input_handle *handle,
                                   struct input_value *vals,
                                   unsigned int count) {
@@ -112,53 +171,10 @@ static void maccel_events(struct input_handle *handle,
   int _count = end - vals;
 
 #if __cleanup_events
-  /*
-   * Inject synthetic EV_REL events for axes that rotation produced
-   * but weren't present in the original frame. Insert before SYN_REPORT
-   * so downstream handlers see a valid event sequence.
-   *
-   * Gated to >= 6.11.0 only: on older kernels the handler returns void
-   * and cannot communicate a new event count to the input subsystem.
-   * Writing extra events into the buffer on those kernels is undefined
-   * behavior — the kernel won't deliver them and may behave erratically.
-   */
   {
     struct maccel_runtime *rt = handle->private;
-    struct input_value *syn_pos = NULL;
-    unsigned int max = handle->dev->max_vals;
-
-    /* Find the last SYN_REPORT so we can insert before it */
-    for (v = vals; v != end; v++) {
-      if (v->type == EV_SYN && v->code == SYN_REPORT)
-        syn_pos = v;
-    }
-
-    if (rt->injected_x && rt->synthetic_x != NONE_EVENT_VALUE && _count < max) {
-      if (syn_pos) {
-        /* Shift SYN_REPORT and everything after it forward by one */
-        memmove(syn_pos + 1, syn_pos, (end - syn_pos) * sizeof(*syn_pos));
-        syn_pos->type = EV_REL;
-        syn_pos->code = REL_X;
-        syn_pos->value = rt->synthetic_x;
-        syn_pos++;
-        end++;
-        _count++;
-      }
-      dbg("rotation: injected synthetic REL_X = %d", rt->synthetic_x);
-    }
-
-    if (rt->injected_y && rt->synthetic_y != NONE_EVENT_VALUE && _count < max) {
-      if (syn_pos) {
-        /* Shift SYN_REPORT and everything after it forward by one */
-        memmove(syn_pos + 1, syn_pos, (end - syn_pos) * sizeof(*syn_pos));
-        syn_pos->type = EV_REL;
-        syn_pos->code = REL_Y;
-        syn_pos->value = rt->synthetic_y;
-        end++;
-        _count++;
-      }
-      dbg("rotation: injected synthetic REL_Y = %d", rt->synthetic_y);
-    }
+    if (rt->injected_x || rt->injected_y)
+      _count = inject_rotation_events(handle, rt, vals, end);
   }
 #endif
 

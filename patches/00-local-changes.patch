@@ -1,8 +1,312 @@
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel/linear.h ./driver/accel/linear.h
+--- /tmp/opencode/maccel-up/driver/accel/linear.h	2026-12-14 12:50:41.636846982 +0700
++++ ./driver/accel/linear.h	2026-12-14 12:59:15.679966266 +0700
+@@ -11,6 +11,38 @@
+   fpt output_cap;
+ };
+ 
++/*
++ * Precomputed form of the curve, built when a parameter changes instead of
++ * on every mouse report (upstream PR #127).
++ */
++struct prepared_linear_curve_args {
++  fpt accel;
++  fpt offset;
++  fpt cap;
++  fpt sign;
++  bool has_cap;
++};
++
++static inline struct prepared_linear_curve_args
++prepare_linear_curve_args(struct linear_curve_args args) {
++  struct prepared_linear_curve_args prepared = {
++      .accel = args.accel,
++      .offset = args.offset,
++      .sign = FIXEDPT_ONE,
++      .has_cap = args.output_cap > 0,
++  };
++
++  if (prepared.has_cap) {
++    prepared.cap = fpt_sub(args.output_cap, FIXEDPT_ONE);
++    if (prepared.cap < 0) {
++      prepared.cap = -prepared.cap;
++      prepared.sign = -prepared.sign;
++    }
++  }
++
++  return prepared;
++}
++
+ static inline fpt linear_base_fn(fpt x, fpt accel,
+                                      fpt input_offset) {
+   fpt _x = x - input_offset;
+@@ -22,11 +54,11 @@
+ /**
+  * Sensitivity Function for Linear Acceleration
+  */
+-static inline fpt __linear_sens_fun(fpt input_speed,
+-                                        struct linear_curve_args args) {
++static inline fpt
++__prepared_linear_sens_fun(fpt input_speed,
++                           struct prepared_linear_curve_args args) {
+   dbg("linear: accel             %s", fptoa(args.accel));
+   dbg("linear: offset            %s", fptoa(args.offset));
+-  dbg("linear: output_cap        %s", fptoa(args.output_cap));
+ 
+   if (input_speed <= args.offset) {
+     return FIXEDPT_ONE;
+@@ -35,16 +67,15 @@
+   fpt sens = linear_base_fn(input_speed, args.accel, args.offset);
+   dbg("linear: base_fn sens       %s", fptoa(args.accel));
+ 
+-  fpt sign = FIXEDPT_ONE;
+-  if (args.output_cap > 0) {
+-    fpt cap = fpt_sub(args.output_cap, FIXEDPT_ONE);
+-    if (cap < 0) {
+-      cap = -cap;
+-      sign = -sign;
+-    }
+-    sens = minsd(sens, cap);
+-  }
++  if (args.has_cap)
++    sens = minsd(sens, args.cap);
+ 
+-  return fpt_add(FIXEDPT_ONE, fpt_mul(sign, sens));
++  return fpt_add(FIXEDPT_ONE, fpt_mul(args.sign, sens));
++}
++
++static inline fpt __linear_sens_fun(fpt input_speed,
++                                    struct linear_curve_args args) {
++  return __prepared_linear_sens_fun(input_speed,
++                                    prepare_linear_curve_args(args));
+ }
+ #endif // !__ACCEL_LINEAR_H_
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel/natural.h ./driver/accel/natural.h
+--- /tmp/opencode/maccel-up/driver/accel/natural.h	2026-12-14 12:50:41.636924371 +0700
++++ ./driver/accel/natural.h	2026-12-14 12:59:15.679966266 +0700
+@@ -9,40 +9,62 @@
+   fpt limit;
+ };
+ 
++struct prepared_natural_curve_args {
++  fpt offset;
++  fpt limit;
++  fpt accel;
++  fpt constant;
++  bool enabled;
++};
++
++static inline struct prepared_natural_curve_args
++prepare_natural_curve_args(struct natural_curve_args args) {
++  struct prepared_natural_curve_args prepared = {
++      .offset = args.offset,
++      .enabled = args.limit > FIXEDPT_ONE && args.decay_rate > 0,
++  };
++
++  if (prepared.enabled) {
++    prepared.limit = args.limit - FIXEDPT_ONE;
++    prepared.accel = fpt_div(args.decay_rate, fpt_abs(prepared.limit));
++    prepared.constant = fpt_div(-prepared.limit, prepared.accel);
++  }
++
++  return prepared;
++}
++
+ /**
+  * Gain Function for Natural Acceleration
+  */
+-static inline fpt __natural_sens_fun(fpt input_speed,
+-                                         struct natural_curve_args args) {
+-  dbg("natural: decay_rate        %s", fptoa(args.decay_rate));
++static inline fpt
++__prepared_natural_sens_fun(fpt input_speed,
++                            struct prepared_natural_curve_args args) {
+   dbg("natural: offset            %s", fptoa(args.offset));
+   dbg("natural: limit             %s", fptoa(args.limit));
+   if (input_speed <= args.offset) {
+     return FIXEDPT_ONE;
+   }
+ 
+-  if (args.limit <= FIXEDPT_ONE) {
++  if (!args.enabled) {
+     return FIXEDPT_ONE;
+   }
+ 
+-  if (args.decay_rate <= 0) {
+-    return FIXEDPT_ONE;
+-  }
+-
+-  fpt limit = args.limit - FIXEDPT_ONE;
+-  fpt accel = fpt_div(args.decay_rate, fpt_abs(limit));
+-  fpt constant = fpt_div(-limit, accel);
+-
+-  dbg("natural: constant          %s", fptoa(constant));
++  dbg("natural: constant          %s", fptoa(args.constant));
+ 
+   fpt offset_x = args.offset - input_speed;
+-  fpt decay = fpt_exp(fpt_mul(accel, offset_x));
++  fpt decay = fpt_exp(fpt_mul(args.accel, offset_x));
+ 
+   dbg("natural: decay             %s", fptoa(decay));
+ 
+-  fpt output_denom = fpt_div(decay, accel) - offset_x;
+-  fpt output = fpt_mul(limit, output_denom) + constant;
++  fpt output_denom = fpt_div(decay, args.accel) - offset_x;
++  fpt output = fpt_mul(args.limit, output_denom) + args.constant;
+ 
+   return fpt_div(output, input_speed) + FIXEDPT_ONE;
+ }
++
++static inline fpt __natural_sens_fun(fpt input_speed,
++                                     struct natural_curve_args args) {
++  return __prepared_natural_sens_fun(input_speed,
++                                     prepare_natural_curve_args(args));
++}
+ #endif
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel/synchronous.h ./driver/accel/synchronous.h
+--- /tmp/opencode/maccel-up/driver/accel/synchronous.h	2026-12-14 12:50:41.636924371 +0700
++++ ./driver/accel/synchronous.h	2026-12-14 12:59:15.681966276 +0700
+@@ -10,55 +10,83 @@
+   fpt sync_speed;
+ };
+ 
+-/**
+- * Sensitivity Function for `Synchronous` Acceleration
+- */
+-static inline fpt __synchronous_sens_fun(fpt input_speed,
+-                                         struct synchronous_curve_args args) {
++struct prepared_synchronous_curve_args {
++  fpt gamma_const;
++  fpt log_motivity;
++  fpt log_syncspeed;
++  fpt sync_speed;
++  fpt sharpness;
++  fpt sharpness_recip;
++  fpt minimum_sens;
++  fpt maximum_sens;
++  bool use_linear_clamp;
++};
++
++static inline struct prepared_synchronous_curve_args
++prepare_synchronous_curve_args(struct synchronous_curve_args args) {
+   fpt log_motivity = fpt_ln(args.motivity);
+-  fpt gamma_const = fpt_div(args.gamma, log_motivity);
+-  fpt log_syncspeed = fpt_ln(args.sync_speed);
+-  fpt syncspeed = args.sync_speed;
+   fpt sharpness = args.smooth == 0 ? fpt_rconst(16.0)
+                                    : fpt_div(fpt_rconst(0.5), args.smooth);
+-  int use_linear_clamp = sharpness >= fpt_rconst(16.0);
+-  fpt sharpness_recip = fpt_div(FIXEDPT_ONE, sharpness);
+-  fpt minimum_sens = fpt_div(FIXEDPT_ONE, args.motivity);
+-  fpt maximum_sens = args.motivity;
+ 
++  return (struct prepared_synchronous_curve_args){
++      .gamma_const = fpt_div(args.gamma, log_motivity),
++      .log_motivity = log_motivity,
++      .log_syncspeed = fpt_ln(args.sync_speed),
++      .sync_speed = args.sync_speed,
++      .sharpness = sharpness,
++      .sharpness_recip = fpt_div(FIXEDPT_ONE, sharpness),
++      .minimum_sens = fpt_div(FIXEDPT_ONE, args.motivity),
++      .maximum_sens = args.motivity,
++      .use_linear_clamp = sharpness >= fpt_rconst(16.0),
++  };
++}
++
++/**
++ * Sensitivity Function for `Synchronous` Acceleration
++ */
++static inline fpt
++__prepared_synchronous_sens_fun(fpt input_speed,
++                                struct prepared_synchronous_curve_args args) {
+   // if sharpness >= 16, use linear clamp for activation function.
+   // linear clamp means: fpt_clamp(input_speed, -1, 1).
+-  if (use_linear_clamp) {
+-    fpt log_space = fpt_mul(gamma_const, (fpt_ln(input_speed) - log_syncspeed));
++  if (args.use_linear_clamp) {
++    fpt log_space =
++        fpt_mul(args.gamma_const, (fpt_ln(input_speed) - args.log_syncspeed));
+ 
+     if (log_space < -FIXEDPT_ONE) {
+-      return minimum_sens;
++      return args.minimum_sens;
+     }
+ 
+     if (log_space > FIXEDPT_ONE) {
+-      return maximum_sens;
++      return args.maximum_sens;
+     }
+ 
+-    return fpt_exp(fpt_mul(log_space, log_motivity));
++    return fpt_exp(fpt_mul(log_space, args.log_motivity));
+   }
+ 
+-  if (input_speed == syncspeed) {
++  if (input_speed == args.sync_speed) {
+     return FIXEDPT_ONE;
+   }
+ 
+   fpt log_x = fpt_ln(input_speed);
+-  fpt log_diff = log_x - log_syncspeed;
++  fpt log_diff = log_x - args.log_syncspeed;
+ 
+   if (log_diff > 0) {
+-    fpt log_space = fpt_mul(gamma_const, log_diff);
+-    fpt exponent =
+-        fpt_pow(fpt_tanh(fpt_pow(log_space, sharpness)), sharpness_recip);
+-    return fpt_exp(fpt_mul(exponent, log_motivity));
++    fpt log_space = fpt_mul(args.gamma_const, log_diff);
++    fpt exponent = fpt_pow(fpt_tanh(fpt_pow(log_space, args.sharpness)),
++                           args.sharpness_recip);
++    return fpt_exp(fpt_mul(exponent, args.log_motivity));
+   } else {
+-    fpt log_space = fpt_mul(-gamma_const, log_diff);
+-    fpt exponent =
+-        -fpt_pow(fpt_tanh(fpt_pow(log_space, sharpness)), sharpness_recip);
+-    return fpt_exp(fpt_mul(exponent, log_motivity));
++    fpt log_space = fpt_mul(-args.gamma_const, log_diff);
++    fpt exponent = -fpt_pow(fpt_tanh(fpt_pow(log_space, args.sharpness)),
++                            args.sharpness_recip);
++    return fpt_exp(fpt_mul(exponent, args.log_motivity));
+   }
+ }
++
++static inline fpt __synchronous_sens_fun(fpt input_speed,
++                                         struct synchronous_curve_args args) {
++  return __prepared_synchronous_sens_fun(input_speed,
++                                         prepare_synchronous_curve_args(args));
++}
+ #endif
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel.h ./driver/accel.h
 --- /tmp/opencode/maccel-up/driver/accel.h	2026-12-14 12:50:41.636846982 +0700
-+++ ./driver/accel.h	2026-12-10 16:09:31.843788413 +0700
-@@ -31,6 +31,109 @@
++++ ./driver/accel.h	2026-12-14 12:59:35.753056019 +0700
+@@ -29,8 +29,175 @@
+   union __accel_args args;
+ };
  
++/*
++ * Everything derived from the parameters that does not change between
++ * reports: the DPI factor, the rotation sine/cosine and the curve constants.
++ * Built when a parameter is written, not per report (upstream PR #127).
++ */
++union __prepared_accel_args {
++  struct prepared_natural_curve_args natural;
++  struct prepared_linear_curve_args linear;
++  struct prepared_synchronous_curve_args synchronous;
++  struct no_accel_curve_args no_accel;
++};
++
++struct prepared_accel_args {
++  fpt sens_mult;
++  fpt yx_ratio;
++  fpt dpi_factor;
++  fpt cos_angle;
++  fpt sin_angle;
++  bool rotation_enabled;
++  enum accel_mode tag;
++  union __prepared_accel_args args;
++};
++
  const fpt NORMALIZED_DPI = fpt_fromint(1000);
  
 +/*
@@ -108,28 +412,96 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  }
 +}
 +
++const fpt DEG_TO_RAD_FACTOR = fpt_xdiv(FIXEDPT_PI, fpt_rconst(180));
++
++static inline struct prepared_accel_args
++prepare_accel_args(struct accel_args args) {
++  sanitize_accel_args(&args);
++
++  struct prepared_accel_args prepared = {
++      .sens_mult = args.sens_mult,
++      .yx_ratio = args.yx_ratio,
++      .dpi_factor = fpt_div(NORMALIZED_DPI, args.input_dpi),
++      .cos_angle = FIXEDPT_ONE,
++      .sin_angle = 0,
++      .rotation_enabled = args.angle_rotation_deg != 0,
++      .tag = args.tag,
++  };
++
++  if (prepared.rotation_enabled) {
++    fpt radians = fpt_mul(args.angle_rotation_deg, DEG_TO_RAD_FACTOR);
++    prepared.cos_angle = fpt_cos(radians);
++    prepared.sin_angle = fpt_sin(radians);
++  }
++
++  switch (args.tag) {
++  case synchronous:
++    prepared.args.synchronous =
++        prepare_synchronous_curve_args(args.args.synchronous);
++    break;
++  case natural:
++    prepared.args.natural = prepare_natural_curve_args(args.args.natural);
++    break;
++  case linear:
++    prepared.args.linear = prepare_linear_curve_args(args.args.linear);
++    break;
++  case no_accel:
++  default:
++    break;
++  }
++
++  return prepared;
++}
++
  /**
   * Calculate the factor by which to multiply the input vector
   * in order to get the desired output speed.
-@@ -66,10 +169,26 @@
+@@ -64,36 +231,59 @@
+   return (struct vector){sens, fpt_mul(sens, args.yx_ratio)};
+ }
  
- const fpt DEG_TO_RAD_FACTOR = fpt_xdiv(FIXEDPT_PI, fpt_rconst(180));
+-const fpt DEG_TO_RAD_FACTOR = fpt_xdiv(FIXEDPT_PI, fpt_rconst(180));
++static inline struct vector
++prepared_sensitivity(fpt input_speed, struct prepared_accel_args args) {
++  fpt sens;
  
 -static inline void f_accelerate(int *x, int *y, fpt time_interval_ms,
 -                                struct accel_args args) {
 -  static fpt carry_x = 0;
 -  static fpt carry_y = 0;
-+static inline void f_accelerate_ctx(int *x, int *y, fpt time_interval_ms,
-+                                    struct accel_args args,
-+                                    struct accel_carry *carry) {
++  switch (args.tag) {
++  case synchronous:
++    dbg("accel mode %d: synchronous", args.tag);
++    sens = __prepared_synchronous_sens_fun(input_speed, args.args.synchronous);
++    break;
++  case natural:
++    dbg("accel mode %d: natural", args.tag);
++    sens = __prepared_natural_sens_fun(input_speed, args.args.natural);
++    break;
++  case linear:
++    dbg("accel mode %d: linear", args.tag);
++    sens = __prepared_linear_sens_fun(input_speed, args.args.linear);
++    break;
++  case no_accel:
++    dbg("accel mode %d: no_accel", args.tag);
++    sens = FIXEDPT_ONE;
++    break;
++  default:
++    sens = FIXEDPT_ONE;
++  }
++  sens = fpt_mul(sens, args.sens_mult);
++  return (struct vector){sens, fpt_mul(sens, args.yx_ratio)};
++}
++
++static inline void f_accelerate_prepared(int *x, int *y, fpt time_interval_ms,
++                                         struct prepared_accel_args args,
++                                         struct accel_carry *carry) {
 +  /*
 +   * No usable interval (two reports in the same clock tick, or a caller that
 +   * passed zero): leave the movement untouched instead of dividing by zero.
 +   */
 +  if (time_interval_ms <= 0)
 +    return;
-+
-+  sanitize_accel_args(&args);
 +
 +  if (*x > MACCEL_MAX_INPUT)
 +    *x = MACCEL_MAX_INPUT;
@@ -142,10 +514,54 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
    fpt dx = fpt_fromint(*x);
    fpt dy = fpt_fromint(*y);
-@@ -114,14 +233,16 @@
+ 
+-  {
+-    if (args.angle_rotation_deg == 0) {
+-      goto accel_routine;
+-    }
+-    // Add rotation of input vector
+-    fpt degrees = args.angle_rotation_deg;
+-    fpt radians =
+-        fpt_mul(degrees, DEG_TO_RAD_FACTOR); // Convert degrees to radians
+-
+-    fpt cos_angle = fpt_cos(radians);
+-    fpt sin_angle = fpt_sin(radians);
+-
+-    dbg("rotation angle(deg):     %s deg", fptoa(degrees));
+-    dbg("rotation angle(rad):     %s rad", fptoa(radians));
+-    dbg("cosine of rotation:      %s", fptoa(cos_angle));
+-    dbg("sine of rotation:        %s", fptoa(sin_angle));
+-
+-    // Rotate input vector
+-    fpt dx_rot = fpt_mul(dx, cos_angle) - fpt_mul(dy, sin_angle);
+-    fpt dy_rot = fpt_mul(dx, sin_angle) + fpt_mul(dy, cos_angle);
++  if (args.rotation_enabled) {
++    fpt dx_rot = fpt_mul(dx, args.cos_angle) - fpt_mul(dy, args.sin_angle);
++    fpt dy_rot = fpt_mul(dx, args.sin_angle) + fpt_mul(dy, args.cos_angle);
+ 
+     dbg("rotated x:               %s", fptoa(dx_rot));
+     dbg("rotated y:               %s", fptoa(dy_rot));
+@@ -101,27 +291,27 @@
+     dx = dx_rot;
+     dy = dy_rot;
+   }
+-accel_routine:
+ 
+   dbg("in                        (%d, %d)", *x, *y);
+   dbg("in: x (fpt conversion) %s", fptoa(dx));
+   dbg("in: y (fpt conversion) %s", fptoa(dy));
+ 
+-  fpt dpi_factor = fpt_div(NORMALIZED_DPI, args.input_dpi);
+-  dbg("dpi adjustment factor:     %s", fptoa(dpi_factor));
+-  dx = fpt_mul(dx, dpi_factor);
+-  dy = fpt_mul(dy, dpi_factor);
++  dbg("dpi adjustment factor:     %s", fptoa(args.dpi_factor));
++  dx = fpt_mul(dx, args.dpi_factor);
++  dy = fpt_mul(dy, args.dpi_factor);
  
    fpt speed_in = input_speed(dx, dy, time_interval_ms);
-   struct vector sens = sensitivity(speed_in, args);
+-  struct vector sens = sensitivity(speed_in, args);
++  struct vector sens = prepared_sensitivity(speed_in, args);
 +  sens.x = fpt_clamp(sens.x, 0, MACCEL_MAX_TOTAL_SENS);
 +  sens.y = fpt_clamp(sens.y, 0, MACCEL_MAX_TOTAL_SENS);
    dbg("scale x                    %s", fptoa(sens.x));
@@ -161,7 +577,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
    dbg("out: x                     %s", fptoa(dx_out));
    dbg("out: y                     %s", fptoa(dy_out));
-@@ -131,10 +252,18 @@
+@@ -131,10 +321,26 @@
  
    dbg("out (int conversion)      (%d, %d)", *x, *y);
  
@@ -173,9 +589,17 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
 -  dbg("carry                     (%s, %s)", fptoa(carry_x), fptoa(carry_x));
 +/*
-+ * Single state convenience wrapper, kept for the userspace tests and for
-+ * callers that only ever accelerate one device.
++ * Convenience wrappers: prepare on the fly. The kernel input path uses the
++ * cached prepared configuration instead; these keep the userspace tests and
++ * any single-shot caller simple.
 + */
++static inline void f_accelerate_ctx(int *x, int *y, fpt time_interval_ms,
++                                    struct accel_args args,
++                                    struct accel_carry *carry) {
++  f_accelerate_prepared(x, y, time_interval_ms, prepare_accel_args(args),
++                        carry);
++}
++
 +static inline void f_accelerate(int *x, int *y, fpt time_interval_ms,
 +                                struct accel_args args) {
 +  static struct accel_carry carry;
@@ -185,13 +609,17 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  #endif
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel_k.h ./driver/accel_k.h
 --- /tmp/opencode/maccel-up/driver/accel_k.h	2026-12-14 12:50:41.636924371 +0700
-+++ ./driver/accel_k.h	2026-12-10 16:09:35.156855569 +0700
-@@ -8,36 +8,96 @@
++++ ./driver/accel_k.h	2026-12-14 12:59:47.339101649 +0700
+@@ -6,38 +6,99 @@
+ #include "accel/mode.h"
+ #include "fixedptc.h"
  #include "linux/ktime.h"
++#include "linux/seqlock.h"
  #include "params.h"
  #include "speed.h"
 +#include <linux/types.h>
-+
+ 
+-static struct accel_args collect_args(void) {
 +/*
 + * Everything that has to be remembered between two reports of one mouse:
 + * the fractional carry, the timestamp of the previous report, and the
@@ -247,8 +675,8 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  rt->primed = false;
 +  maccel_runtime_reset_frame(rt);
 +}
- 
- static struct accel_args collect_args(void) {
++
++static struct accel_args parse_accel_args(void) {
    struct accel_args accel = {0};
  
 -  enum accel_mode mode = PARAM_MODE;
@@ -298,7 +726,43 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
      break;
    }
    case no_accel:
-@@ -53,35 +113,46 @@
+@@ -47,41 +108,82 @@
+   return accel;
+ }
+ 
++/*
++ * The prepared configuration is published under a seqlock so a report never
++ * sees a half applied parameter set. `maccel set all` writes the parameters
++ * one by one; without this a report in between could combine, say, the new
++ * ACCEL with the old OUTPUT_CAP. Writers are rare, so readers just retry.
++ */
++static DEFINE_SEQLOCK(accel_args_lock);
++static struct prepared_accel_args cached_args;
++
++static void refresh_cached_args(void) {
++  struct prepared_accel_args next = prepare_accel_args(parse_accel_args());
++  unsigned long flags;
++
++  write_seqlock_irqsave(&accel_args_lock, flags);
++  cached_args = next;
++  write_sequnlock_irqrestore(&accel_args_lock, flags);
++}
++
++static struct prepared_accel_args collect_args(void) {
++  struct prepared_accel_args args;
++  unsigned int sequence;
++
++  do {
++    sequence = read_seqbegin(&accel_args_lock);
++    args = cached_args;
++  } while (read_seqretry(&accel_args_lock, sequence));
++
++  return args;
++}
++
+ #if FIXEDPT_BITS == 64
+ const fpt UNIT_PER_MS = fpt_rconst(1000000); // 1 million nanoseconds
+ #else
  const fpt UNIT_PER_MS = fpt_rconst(1000); // 1 thousand microsends
  #endif
  
@@ -356,11 +820,11 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +
 +  fpt millisecond =
 +      fpt_div(fpt_fromint((fptd)delta_ns), UNIT_PER_MS);
++
++  dbg("ktime interval -> %lluns -> %sms", delta_ns, fptoa(millisecond));
  
 -  return f_accelerate(x, y, millisecond, collect_args());
-+  dbg("ktime interval -> %lluns -> %sms", delta_ns, fptoa(millisecond));
-+
-+  f_accelerate_ctx(x, y, millisecond, collect_args(), &rt->carry);
++  f_accelerate_prepared(x, y, millisecond, collect_args(), &rt->carry);
 +}
 +
 +static inline void accelerate(int *x, int *y) {
@@ -371,8 +835,16 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  #endif // !_ACCELK_H_
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/fixedptc.h ./driver/fixedptc.h
 --- /tmp/opencode/maccel-up/driver/fixedptc.h	2026-12-14 12:50:41.636924371 +0700
-+++ ./driver/fixedptc.h	2026-12-10 16:09:49.805144911 +0700
-@@ -150,6 +150,26 @@
++++ ./driver/fixedptc.h	2026-12-14 13:02:34.244938918 +0700
+@@ -79,6 +79,7 @@
+ #include <linux/stddef.h>
+ #include <linux/types.h>
+ #else
++#include <stdbool.h>
+ #include <stddef.h>
+ #include <stdint.h>
+ #endif
+@@ -150,6 +151,26 @@
  static inline fpt div128_s64_s64(fpt dividend, fpt divisor) {
    if (divisor == 0)
      return 0;
@@ -399,9 +871,18 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
    fpt high = dividend >> FIXEDPT_FBITS;
    fpt low = dividend << FIXEDPT_FBITS;
  
+@@ -245,7 +266,7 @@
+   return (str);
+ }
+ 
+-static fpt atofp(char *num_string) {
++static __attribute__((unused)) fpt atofp(char *num_string) {
+   fptu n = 0;
+   int sign = 0;
+ 
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/input_handler.h ./driver/input_handler.h
 --- /tmp/opencode/maccel-up/driver/input_handler.h	2026-12-14 12:50:41.636924371 +0700
-+++ ./driver/input_handler.h	2026-12-10 16:03:10.116108238 +0700
++++ ./driver/input_handler.h	2026-12-14 13:00:47.982795095 +0700
 @@ -2,6 +2,7 @@
  #include "linux/input.h"
  #include "mouse_move.h"
@@ -486,53 +967,128 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
      return;
    }
    default:
-@@ -104,6 +123,7 @@
-    * behavior — the kernel won't deliver them and may behave erratically.
-    */
+@@ -67,6 +86,65 @@
+ }
+ 
+ #if __cleanup_events
++/*
++ * Inject synthetic EV_REL events for axes that rotation produced but that
++ * were missing from the original frame. Inserted before SYN_REPORT so
++ * downstream handlers see a valid event sequence.
++ *
++ * Gated to >= 6.11.0 only: on older kernels the handler returns void and
++ * cannot communicate a new event count to the input subsystem. Writing extra
++ * events into the buffer on those kernels is undefined behavior, so the whole
++ * path is compiled out there.
++ *
++ * Out of line and cold: rotation is off by default, so this should not sit in
++ * the instruction stream of the hot report path (upstream PR #127).
++ */
++static noinline __cold unsigned int
++inject_rotation_events(struct input_handle *handle, struct maccel_runtime *rt,
++                       struct input_value *vals, struct input_value *end) {
++  struct input_value *v;
++  struct input_value *syn_pos = NULL;
++  unsigned int count = end - vals;
++  unsigned int max = handle->dev->max_vals;
++
++  /* Find the last SYN_REPORT so we can insert before it */
++  for (v = vals; v != end; v++) {
++    if (v->type == EV_SYN && v->code == SYN_REPORT)
++      syn_pos = v;
++  }
++
++  if (rt->injected_x && rt->synthetic_x != NONE_EVENT_VALUE && count < max) {
++    if (syn_pos) {
++      /* Shift SYN_REPORT and everything after it forward by one */
++      memmove(syn_pos + 1, syn_pos, (end - syn_pos) * sizeof(*syn_pos));
++      syn_pos->type = EV_REL;
++      syn_pos->code = REL_X;
++      syn_pos->value = rt->synthetic_x;
++      syn_pos++;
++      end++;
++      count++;
++    }
++    dbg("rotation: injected synthetic REL_X = %d", rt->synthetic_x);
++  }
++
++  if (rt->injected_y && rt->synthetic_y != NONE_EVENT_VALUE && count < max) {
++    if (syn_pos) {
++      /* Shift SYN_REPORT and everything after it forward by one */
++      memmove(syn_pos + 1, syn_pos, (end - syn_pos) * sizeof(*syn_pos));
++      syn_pos->type = EV_REL;
++      syn_pos->code = REL_Y;
++      syn_pos->value = rt->synthetic_y;
++      end++;
++      count++;
++    }
++    dbg("rotation: injected synthetic REL_Y = %d", rt->synthetic_y);
++  }
++
++  return count;
++}
++#endif
++
++#if __cleanup_events
+ static unsigned int maccel_events(struct input_handle *handle,
+                                   struct input_value *vals,
+                                   unsigned int count) {
+@@ -93,51 +171,10 @@
+   int _count = end - vals;
+ 
+ #if __cleanup_events
+-  /*
+-   * Inject synthetic EV_REL events for axes that rotation produced
+-   * but weren't present in the original frame. Insert before SYN_REPORT
+-   * so downstream handlers see a valid event sequence.
+-   *
+-   * Gated to >= 6.11.0 only: on older kernels the handler returns void
+-   * and cannot communicate a new event count to the input subsystem.
+-   * Writing extra events into the buffer on those kernels is undefined
+-   * behavior — the kernel won't deliver them and may behave erratically.
+-   */
    {
-+    struct maccel_runtime *rt = handle->private;
-     struct input_value *syn_pos = NULL;
-     unsigned int max = handle->dev->max_vals;
- 
-@@ -113,30 +133,31 @@
-         syn_pos = v;
-     }
- 
+-    struct input_value *syn_pos = NULL;
+-    unsigned int max = handle->dev->max_vals;
+-
+-    /* Find the last SYN_REPORT so we can insert before it */
+-    for (v = vals; v != end; v++) {
+-      if (v->type == EV_SYN && v->code == SYN_REPORT)
+-        syn_pos = v;
+-    }
+-
 -    if (injected_x && synthetic_x_val != NONE_EVENT_VALUE && _count < max) {
-+    if (rt->injected_x && rt->synthetic_x != NONE_EVENT_VALUE && _count < max) {
-       if (syn_pos) {
-         /* Shift SYN_REPORT and everything after it forward by one */
-         memmove(syn_pos + 1, syn_pos, (end - syn_pos) * sizeof(*syn_pos));
-         syn_pos->type = EV_REL;
-         syn_pos->code = REL_X;
+-      if (syn_pos) {
+-        /* Shift SYN_REPORT and everything after it forward by one */
+-        memmove(syn_pos + 1, syn_pos, (end - syn_pos) * sizeof(*syn_pos));
+-        syn_pos->type = EV_REL;
+-        syn_pos->code = REL_X;
 -        syn_pos->value = synthetic_x_val;
-+        syn_pos->value = rt->synthetic_x;
-         syn_pos++;
-         end++;
-         _count++;
-       }
+-        syn_pos++;
+-        end++;
+-        _count++;
+-      }
 -      dbg("rotation: injected synthetic REL_X = %d", synthetic_x_val);
-+      dbg("rotation: injected synthetic REL_X = %d", rt->synthetic_x);
-     }
- 
+-    }
+-
 -    if (injected_y && synthetic_y_val != NONE_EVENT_VALUE && _count < max) {
-+    if (rt->injected_y && rt->synthetic_y != NONE_EVENT_VALUE && _count < max) {
-       if (syn_pos) {
-+        /* Shift SYN_REPORT and everything after it forward by one */
-         memmove(syn_pos + 1, syn_pos, (end - syn_pos) * sizeof(*syn_pos));
-         syn_pos->type = EV_REL;
-         syn_pos->code = REL_Y;
+-      if (syn_pos) {
+-        memmove(syn_pos + 1, syn_pos, (end - syn_pos) * sizeof(*syn_pos));
+-        syn_pos->type = EV_REL;
+-        syn_pos->code = REL_Y;
 -        syn_pos->value = synthetic_y_val;
-+        syn_pos->value = rt->synthetic_y;
-         end++;
-         _count++;
-       }
+-        end++;
+-        _count++;
+-      }
 -      dbg("rotation: injected synthetic REL_Y = %d", synthetic_y_val);
-+      dbg("rotation: injected synthetic REL_Y = %d", rt->synthetic_y);
-     }
+-    }
++    struct maccel_runtime *rt = handle->private;
++    if (rt->injected_x || rt->injected_y)
++      _count = inject_rotation_events(handle, rt, vals, end);
    }
  #endif
-@@ -176,19 +197,29 @@
+ 
+@@ -176,19 +213,29 @@
  static int maccel_connect(struct input_handler *handler, struct input_dev *dev,
                            const struct input_device_id *id) {
    struct input_handle *handle;
@@ -543,16 +1099,16 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 -  if (!handle)
 +  runtime = kzalloc(sizeof(*runtime), GFP_KERNEL);
 +  if (!runtime)
-     return -ENOMEM;
- 
++    return -ENOMEM;
++
 +  handle = kzalloc(sizeof(*handle), GFP_KERNEL);
 +  if (!handle) {
 +    kfree(runtime);
-+    return -ENOMEM;
+     return -ENOMEM;
 +  }
 +
 +  maccel_runtime_init(runtime);
-+
+ 
    handle->dev = input_get_device(dev);
    handle->handler = handler;
    handle->name = "maccel";
@@ -565,7 +1121,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
    error = input_open_device(handle);
    if (error)
-@@ -205,20 +236,35 @@
+@@ -205,20 +252,35 @@
  err_unregister_handle:
    input_unregister_handle(handle);
  
@@ -606,8 +1162,17 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/maccel.c ./driver/maccel.c
 --- /tmp/opencode/maccel-up/driver/maccel.c	2026-12-14 12:50:41.636924371 +0700
-+++ ./driver/maccel.c	2026-12-10 16:13:13.269188592 +0700
-@@ -30,6 +30,7 @@
++++ ./driver/maccel.c	2026-12-14 13:00:59.351007056 +0700
+@@ -7,6 +7,8 @@
+  */
+ static int __init driver_initialization(void) {
+   int error;
++
++  refresh_cached_args();
+   error = create_char_device();
+   if (error)
+     return error;
+@@ -30,6 +32,7 @@
  MODULE_LICENSE("GPL");
  MODULE_AUTHOR("Gnarus-G");
  MODULE_DESCRIPTION("Mouse acceleration driver.");
@@ -615,6 +1180,15 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
  module_init(driver_initialization);
  module_exit(driver_exit);
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/Makefile ./driver/Makefile
+--- /tmp/opencode/maccel-up/driver/Makefile	2026-12-14 12:50:41.636846982 +0700
++++ ./driver/Makefile	2026-12-14 13:00:59.351342687 +0700
+@@ -28,4 +28,4 @@
+ 
+ test: **/*.test.c
+ 	@mkdir -p tests/snapshots
+-	DRIVER_CFLAGS="$(DRIVER_CFLAGS)" TEST_NAME=$(name) sh tests/run_tests.sh
++	DRIVER_CFLAGS="$(DRIVER_CFLAGS)" TEST_NAME=$(name) bash tests/run_tests.sh
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/mouse_move.h ./driver/mouse_move.h
 --- /tmp/opencode/maccel-up/driver/mouse_move.h	2026-12-14 12:50:41.636924371 +0700
 +++ ./driver/mouse_move.h	2026-12-10 16:02:48.057050071 +0700
@@ -748,8 +1322,8 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +#endif // !_MOUSE_MOVE_H_
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/params.h ./driver/params.h
 --- /tmp/opencode/maccel-up/driver/params.h	2026-12-14 12:50:41.636924371 +0700
-+++ ./driver/params.h	2026-12-10 16:17:22.060502205 +0700
-@@ -3,83 +3,162 @@
++++ ./driver/params.h	2026-12-14 12:59:54.808128731 +0700
+@@ -3,86 +3,192 @@
  
  #include "accel/mode.h"
  #include "fixedptc.h"
@@ -765,6 +1339,9 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 -#define PARAM(param, default_value, desc)                                      \
 -  char *PARAM_##param = #default_value;                                        \
 -  module_param_named(param, PARAM_##param, charp, RW_USER_GROUP);              \
++/* Defined in accel_k.h; every accepted write republishes the prepared config. */
++static void refresh_cached_args(void);
++
 +/*
 + * Parameters are fixed point numbers stored in the kernel, not strings.
 + *
@@ -863,6 +1440,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +    return error;
 +
 +  *(fpt *)kp->arg = parsed;
++  refresh_cached_args();
 +  return 0;
 +}
 +
@@ -977,12 +1555,39 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +          "1/MOTIVITY");
 +FPT_PARAM(SYNC_SPEED, 21474836480LL,
 +          "Set The middle sensitivity between you min and max sensitivity");
++
++/* Flags */
++static int maccel_mode_set(const char *val, const struct kernel_param *kp) {
++  unsigned int mode;
++  const int error = kstrtouint(val, 0, &mode);
++
++  if (error)
++    return error;
++  if (mode > no_accel)
++    return -EINVAL;
++
++  *(unsigned char *)kp->arg = (unsigned char)mode;
++  refresh_cached_args();
++  return 0;
++}
++
++static int maccel_mode_get(char *buffer, const struct kernel_param *kp) {
++  return sysfs_emit(buffer, "%u\n", (unsigned int)*(unsigned char *)kp->arg);
++}
++
++static const struct kernel_param_ops maccel_mode_ops = {
++    .set = maccel_mode_set,
++    .get = maccel_mode_get,
++};
  
 -// Flags
-+/* Flags */
  #define PARAM_FLAG(param, default_value, desc)                                 \
    unsigned char PARAM_##param = default_value;                                 \
-   module_param_named(param, PARAM_##param, byte, RW_USER_GROUP);               \
+-  module_param_named(param, PARAM_##param, byte, RW_USER_GROUP);               \
++  module_param_cb(param, &maccel_mode_ops, &PARAM_##param, RW_USER_GROUP);     \
+   MODULE_PARM_DESC(param, desc);
+ 
+ PARAM_FLAG(MODE, linear, "Desired type of acceleration.");
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/speed.h ./driver/speed.h
 --- /tmp/opencode/maccel-up/driver/speed.h	2026-12-14 12:50:41.636924371 +0700
 +++ ./driver/speed.h	2026-12-10 16:09:06.983263149 +0700

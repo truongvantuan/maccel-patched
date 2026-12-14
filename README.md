@@ -32,6 +32,13 @@ The CLI/TUI binary is unchanged (upstream 0.6.0); the sysfs ABI is identical, so
 
 `driver/` is upstream `main` (which already contains #1 and #9) plus:
 
+- **Prepared configuration** (`accel.h`, `accel_k.h`, curve headers, from
+  upstream PR #127): DPI factor, rotation sine/cosine and every curve constant
+  are derived once when a parameter changes, then published under a seqlock.
+  A report can no longer observe a half-applied `maccel set all`, and the hot
+  path does no string parsing, no `fpt_div` for the DPI factor and no
+  `fpt_ln`/`fpt_div` for synchronous/natural constants. Rotation injection is
+  out-of-line and cold.
 - **Per-device runtime** (`accel_k.h`, `mouse_move.h`, `input_handler.h`):
   carry, timestamp, primed flag, axis pointers and rotation injection state
   live in `struct maccel_runtime`, allocated per `input_handle` and freed on
@@ -114,11 +121,13 @@ sensitivity).
 
 ### Cost per report (userspace bench, same headers)
 
-| Path | 0.6.0 | this build |
-| --- | --- | --- |
-| 8 x `atofp` parameter parses | 67-70 ns | 0 (parsed on write) |
-| linear curve, 8x3 counts/ms | 193 ns | 193 ns |
-| total per report | ~260 ns | ~193 ns (~26 % less) |
+| Path | 0.6.0 | this build (unprepared) | this build (prepared) |
+| --- | --- | --- | --- |
+| 8 x `atofp` parameter parses | 67-70 ns | 0 (parsed on write) | 0 |
+| linear, 8x3 counts/ms | 193 ns | 207 ns | **166 ns** |
+| natural, 8x3 counts/ms | 228 ns | 248 ns | **196 ns** |
+| synchronous, 8x3 counts/ms | 420 ns | 437 ns | **335 ns** |
+| total per report (linear) | ~260 ns | ~207 ns | **~166 ns (~36 % less)** |
 
 At 1000 Hz that is 0.019 % of one core; at 8000 Hz 0.15 %. The practical win is
 not CPU, it is that the hot path no longer depends on string contents.
@@ -152,8 +161,8 @@ change display scaling, or leave `input-dpi` at the real DPI and keep the ratio
 ### Arch / CachyOS
 
 ```bash
-./make-package.sh                       # builds maccel-dkms-0.6.0-3-x86_64.pkg.tar.zst
-sudo pacman -U maccel-dkms-0.6.0-3-x86_64.pkg.tar.zst
+./make-package.sh                       # builds maccel-dkms-0.6.0-4-x86_64.pkg.tar.zst
+sudo pacman -U maccel-dkms-0.6.0-4-x86_64.pkg.tar.zst
 ```
 
 The package installs the driver into `/usr/src/maccel-0.6.0.1`, registers it
@@ -192,9 +201,30 @@ On Fedora, see `fedora/README.md` for the uninstall block.
 | `patches/00-local-changes.patch` | diff against upstream `main` |
 | `tests/uinput_isolation.c` | end-to-end two-mouse test (solo / interleaved / stress / buttons) |
 | `tests/bench.c` | per-report cost benchmark |
-| `PKGBUILD`, `dkms.conf`, `maccel.install` | Arch packaging (DKMS 0.6.0.1, pkgrel 3) |
+| `PKGBUILD`, `dkms.conf`, `maccel.install` | Arch packaging (DKMS 0.6.0.1, pkgrel 4) |
 | `fedora/` | Fedora installer, Secure Boot signing helper, notes |
 | `udev_rules/`, `maccel.sysusers`, `modules-load.conf` | distro independent integration |
+
+## Upstream PR triage
+
+Every PR in `Gnarus-G/maccel` was reviewed against this tree:
+
+| PR | Subject | Decision |
+| --- | --- | --- |
+| #127 | Cache driver acceleration configuration | **Integrated** (prepared config, seqlock publication, cold rotation injection, C11 test fixups), adapted to the per-device runtime and typed parameters here |
+| #129 | Fix NixOS kernel module installation | Not applicable: this repo ships no Nix packaging |
+| #126 | Restore AUR publishing automation (draft) | Not applicable: local package, no CI publishing |
+| #124 | Restore angle snapping (draft) | Not integrated: draft marked "do not merge without maintainer decision", feature only |
+| #119 | Add Synchronous Gain mode | Not integrated: adds mode id 4, which the shipped 0.6.0 CLI/TUI cannot select, and collides with #113's id 4 |
+| #113 / #114 | Add classic acceleration mode | Not integrated: same mode-id collision; unmerged feature, no stability benefit |
+| #108 | Update PKGBUILD | Superseded: pkgver-only bump, this repo has its own PKGBUILD |
+| #101 | Profiles support (closed draft) | Not integrated: unfinished feature |
+| #84 | Fix TUI graphs (closed) | Not applicable: the TUI is the upstream binary |
+| #72, #24, #11 | Cargo.lock / Motivity / HID parser | Obsolete or superseded |
+| all merged PRs | (listed as merged upstream) | Already present by basing on upstream `main` |
+
+Everything that was merged upstream is in this tree by construction; the open
+PRs that remain are features with unresolved design questions, not fixes.
 
 ## Known limits
 

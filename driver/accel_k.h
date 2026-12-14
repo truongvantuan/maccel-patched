@@ -6,6 +6,7 @@
 #include "accel/mode.h"
 #include "fixedptc.h"
 #include "linux/ktime.h"
+#include "linux/seqlock.h"
 #include "params.h"
 #include "speed.h"
 #include <linux/types.h>
@@ -66,7 +67,7 @@ static inline void maccel_runtime_reset(struct maccel_runtime *rt) {
   maccel_runtime_reset_frame(rt);
 }
 
-static struct accel_args collect_args(void) {
+static struct accel_args parse_accel_args(void) {
   struct accel_args accel = {0};
 
   enum accel_mode mode = (enum accel_mode)PARAM_MODE;
@@ -105,6 +106,36 @@ static struct accel_args collect_args(void) {
   }
   };
   return accel;
+}
+
+/*
+ * The prepared configuration is published under a seqlock so a report never
+ * sees a half applied parameter set. `maccel set all` writes the parameters
+ * one by one; without this a report in between could combine, say, the new
+ * ACCEL with the old OUTPUT_CAP. Writers are rare, so readers just retry.
+ */
+static DEFINE_SEQLOCK(accel_args_lock);
+static struct prepared_accel_args cached_args;
+
+static void refresh_cached_args(void) {
+  struct prepared_accel_args next = prepare_accel_args(parse_accel_args());
+  unsigned long flags;
+
+  write_seqlock_irqsave(&accel_args_lock, flags);
+  cached_args = next;
+  write_sequnlock_irqrestore(&accel_args_lock, flags);
+}
+
+static struct prepared_accel_args collect_args(void) {
+  struct prepared_accel_args args;
+  unsigned int sequence;
+
+  do {
+    sequence = read_seqbegin(&accel_args_lock);
+    args = cached_args;
+  } while (read_seqretry(&accel_args_lock, sequence));
+
+  return args;
 }
 
 #if FIXEDPT_BITS == 64
@@ -147,7 +178,7 @@ static inline void accelerate_ctx(int *x, int *y,
 
   dbg("ktime interval -> %lluns -> %sms", delta_ns, fptoa(millisecond));
 
-  f_accelerate_ctx(x, y, millisecond, collect_args(), &rt->carry);
+  f_accelerate_prepared(x, y, millisecond, collect_args(), &rt->carry);
 }
 
 static inline void accelerate(int *x, int *y) {

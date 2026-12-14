@@ -29,6 +29,29 @@ struct accel_args {
   union __accel_args args;
 };
 
+/*
+ * Everything derived from the parameters that does not change between
+ * reports: the DPI factor, the rotation sine/cosine and the curve constants.
+ * Built when a parameter is written, not per report (upstream PR #127).
+ */
+union __prepared_accel_args {
+  struct prepared_natural_curve_args natural;
+  struct prepared_linear_curve_args linear;
+  struct prepared_synchronous_curve_args synchronous;
+  struct no_accel_curve_args no_accel;
+};
+
+struct prepared_accel_args {
+  fpt sens_mult;
+  fpt yx_ratio;
+  fpt dpi_factor;
+  fpt cos_angle;
+  fpt sin_angle;
+  bool rotation_enabled;
+  enum accel_mode tag;
+  union __prepared_accel_args args;
+};
+
 const fpt NORMALIZED_DPI = fpt_fromint(1000);
 
 /*
@@ -134,6 +157,47 @@ static inline void sanitize_accel_args(struct accel_args *args) {
   }
 }
 
+const fpt DEG_TO_RAD_FACTOR = fpt_xdiv(FIXEDPT_PI, fpt_rconst(180));
+
+static inline struct prepared_accel_args
+prepare_accel_args(struct accel_args args) {
+  sanitize_accel_args(&args);
+
+  struct prepared_accel_args prepared = {
+      .sens_mult = args.sens_mult,
+      .yx_ratio = args.yx_ratio,
+      .dpi_factor = fpt_div(NORMALIZED_DPI, args.input_dpi),
+      .cos_angle = FIXEDPT_ONE,
+      .sin_angle = 0,
+      .rotation_enabled = args.angle_rotation_deg != 0,
+      .tag = args.tag,
+  };
+
+  if (prepared.rotation_enabled) {
+    fpt radians = fpt_mul(args.angle_rotation_deg, DEG_TO_RAD_FACTOR);
+    prepared.cos_angle = fpt_cos(radians);
+    prepared.sin_angle = fpt_sin(radians);
+  }
+
+  switch (args.tag) {
+  case synchronous:
+    prepared.args.synchronous =
+        prepare_synchronous_curve_args(args.args.synchronous);
+    break;
+  case natural:
+    prepared.args.natural = prepare_natural_curve_args(args.args.natural);
+    break;
+  case linear:
+    prepared.args.linear = prepare_linear_curve_args(args.args.linear);
+    break;
+  case no_accel:
+  default:
+    break;
+  }
+
+  return prepared;
+}
+
 /**
  * Calculate the factor by which to multiply the input vector
  * in order to get the desired output speed.
@@ -167,19 +231,43 @@ static inline struct vector sensitivity(fpt input_speed,
   return (struct vector){sens, fpt_mul(sens, args.yx_ratio)};
 }
 
-const fpt DEG_TO_RAD_FACTOR = fpt_xdiv(FIXEDPT_PI, fpt_rconst(180));
+static inline struct vector
+prepared_sensitivity(fpt input_speed, struct prepared_accel_args args) {
+  fpt sens;
 
-static inline void f_accelerate_ctx(int *x, int *y, fpt time_interval_ms,
-                                    struct accel_args args,
-                                    struct accel_carry *carry) {
+  switch (args.tag) {
+  case synchronous:
+    dbg("accel mode %d: synchronous", args.tag);
+    sens = __prepared_synchronous_sens_fun(input_speed, args.args.synchronous);
+    break;
+  case natural:
+    dbg("accel mode %d: natural", args.tag);
+    sens = __prepared_natural_sens_fun(input_speed, args.args.natural);
+    break;
+  case linear:
+    dbg("accel mode %d: linear", args.tag);
+    sens = __prepared_linear_sens_fun(input_speed, args.args.linear);
+    break;
+  case no_accel:
+    dbg("accel mode %d: no_accel", args.tag);
+    sens = FIXEDPT_ONE;
+    break;
+  default:
+    sens = FIXEDPT_ONE;
+  }
+  sens = fpt_mul(sens, args.sens_mult);
+  return (struct vector){sens, fpt_mul(sens, args.yx_ratio)};
+}
+
+static inline void f_accelerate_prepared(int *x, int *y, fpt time_interval_ms,
+                                         struct prepared_accel_args args,
+                                         struct accel_carry *carry) {
   /*
    * No usable interval (two reports in the same clock tick, or a caller that
    * passed zero): leave the movement untouched instead of dividing by zero.
    */
   if (time_interval_ms <= 0)
     return;
-
-  sanitize_accel_args(&args);
 
   if (*x > MACCEL_MAX_INPUT)
     *x = MACCEL_MAX_INPUT;
@@ -193,26 +281,9 @@ static inline void f_accelerate_ctx(int *x, int *y, fpt time_interval_ms,
   fpt dx = fpt_fromint(*x);
   fpt dy = fpt_fromint(*y);
 
-  {
-    if (args.angle_rotation_deg == 0) {
-      goto accel_routine;
-    }
-    // Add rotation of input vector
-    fpt degrees = args.angle_rotation_deg;
-    fpt radians =
-        fpt_mul(degrees, DEG_TO_RAD_FACTOR); // Convert degrees to radians
-
-    fpt cos_angle = fpt_cos(radians);
-    fpt sin_angle = fpt_sin(radians);
-
-    dbg("rotation angle(deg):     %s deg", fptoa(degrees));
-    dbg("rotation angle(rad):     %s rad", fptoa(radians));
-    dbg("cosine of rotation:      %s", fptoa(cos_angle));
-    dbg("sine of rotation:        %s", fptoa(sin_angle));
-
-    // Rotate input vector
-    fpt dx_rot = fpt_mul(dx, cos_angle) - fpt_mul(dy, sin_angle);
-    fpt dy_rot = fpt_mul(dx, sin_angle) + fpt_mul(dy, cos_angle);
+  if (args.rotation_enabled) {
+    fpt dx_rot = fpt_mul(dx, args.cos_angle) - fpt_mul(dy, args.sin_angle);
+    fpt dy_rot = fpt_mul(dx, args.sin_angle) + fpt_mul(dy, args.cos_angle);
 
     dbg("rotated x:               %s", fptoa(dx_rot));
     dbg("rotated y:               %s", fptoa(dy_rot));
@@ -220,19 +291,17 @@ static inline void f_accelerate_ctx(int *x, int *y, fpt time_interval_ms,
     dx = dx_rot;
     dy = dy_rot;
   }
-accel_routine:
 
   dbg("in                        (%d, %d)", *x, *y);
   dbg("in: x (fpt conversion) %s", fptoa(dx));
   dbg("in: y (fpt conversion) %s", fptoa(dy));
 
-  fpt dpi_factor = fpt_div(NORMALIZED_DPI, args.input_dpi);
-  dbg("dpi adjustment factor:     %s", fptoa(dpi_factor));
-  dx = fpt_mul(dx, dpi_factor);
-  dy = fpt_mul(dy, dpi_factor);
+  dbg("dpi adjustment factor:     %s", fptoa(args.dpi_factor));
+  dx = fpt_mul(dx, args.dpi_factor);
+  dy = fpt_mul(dy, args.dpi_factor);
 
   fpt speed_in = input_speed(dx, dy, time_interval_ms);
-  struct vector sens = sensitivity(speed_in, args);
+  struct vector sens = prepared_sensitivity(speed_in, args);
   sens.x = fpt_clamp(sens.x, 0, MACCEL_MAX_TOTAL_SENS);
   sens.y = fpt_clamp(sens.y, 0, MACCEL_MAX_TOTAL_SENS);
   dbg("scale x                    %s", fptoa(sens.x));
@@ -257,9 +326,17 @@ accel_routine:
 }
 
 /*
- * Single state convenience wrapper, kept for the userspace tests and for
- * callers that only ever accelerate one device.
+ * Convenience wrappers: prepare on the fly. The kernel input path uses the
+ * cached prepared configuration instead; these keep the userspace tests and
+ * any single-shot caller simple.
  */
+static inline void f_accelerate_ctx(int *x, int *y, fpt time_interval_ms,
+                                    struct accel_args args,
+                                    struct accel_carry *carry) {
+  f_accelerate_prepared(x, y, time_interval_ms, prepare_accel_args(args),
+                        carry);
+}
+
 static inline void f_accelerate(int *x, int *y, fpt time_interval_ms,
                                 struct accel_args args) {
   static struct accel_carry carry;

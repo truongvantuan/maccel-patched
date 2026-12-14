@@ -79,6 +79,31 @@ static double measure(struct accel_args args, int dx, int dy) {
   return elapsed * 1e9 / ITERATIONS;
 }
 
+static double measure_prepared(struct accel_args args, int dx, int dy) {
+  const fpt ms = fpt_fromint(1);
+  struct prepared_accel_args prepared = prepare_accel_args(args);
+  struct accel_carry carry = {0};
+  volatile long long total = 0;
+
+  for (int i = 0; i < 1000; i++) {
+    int x = dx;
+    int y = dy;
+    f_accelerate_prepared(&x, &y, ms, prepared, &carry);
+    total += x;
+  }
+
+  const double start = now_seconds();
+  for (int i = 0; i < ITERATIONS; i++) {
+    int x = dx;
+    int y = dy;
+    f_accelerate_prepared(&x, &y, ms, prepared, &carry);
+    total += x;
+  }
+  const double elapsed = now_seconds() - start;
+  (void)total;
+  return elapsed * 1e9 / ITERATIONS;
+}
+
 static void report(const char *label, double ns) {
   printf("%-34s %7.1f ns  %6.3f%% @1kHz  %6.3f%% @8kHz\n", label, ns,
          ns * 1000 / 1e7, ns * 8000 / 1e7);
@@ -103,6 +128,10 @@ int main(void) {
   report("natural, 8x3 counts/report", measure(make_args(natural), 8, 3));
   report("synchronous, 8x3 counts/report",
          measure(make_args(synchronous), 8, 3));
+  printf("-- with the prepared (cached) configuration --\n");
+  report("linear, prepared", measure_prepared(make_args(linear), 8, 3));
+  report("natural, prepared", measure_prepared(make_args(natural), 8, 3));
+  report("synchronous, prepared", measure_prepared(make_args(synchronous), 8, 3));
   printf("(sink %lld)\n", (long long)sink);
   return 0;
 }
