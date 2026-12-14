@@ -1,6 +1,6 @@
-diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel.h driver/accel.h
---- /tmp/opencode/maccel-up/driver/accel.h	2026-12-10 15:57:45.057677085 +0700
-+++ driver/accel.h	2026-12-10 16:09:31.843788413 +0700
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel.h ./driver/accel.h
+--- /tmp/opencode/maccel-up/driver/accel.h	2026-12-14 12:50:41.636846982 +0700
++++ ./driver/accel.h	2026-12-10 16:09:31.843788413 +0700
 @@ -31,6 +31,109 @@
  
  const fpt NORMALIZED_DPI = fpt_fromint(1000);
@@ -183,9 +183,9 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  }
  
  #endif
-diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel_k.h driver/accel_k.h
---- /tmp/opencode/maccel-up/driver/accel_k.h	2026-12-10 15:57:45.057753569 +0700
-+++ driver/accel_k.h	2026-12-10 16:09:35.156855569 +0700
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel_k.h ./driver/accel_k.h
+--- /tmp/opencode/maccel-up/driver/accel_k.h	2026-12-14 12:50:41.636924371 +0700
++++ ./driver/accel_k.h	2026-12-10 16:09:35.156855569 +0700
 @@ -8,36 +8,96 @@
  #include "linux/ktime.h"
  #include "params.h"
@@ -369,9 +369,9 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  }
  
  #endif // !_ACCELK_H_
-diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/fixedptc.h driver/fixedptc.h
---- /tmp/opencode/maccel-up/driver/fixedptc.h	2026-12-10 15:57:45.057753569 +0700
-+++ driver/fixedptc.h	2026-12-10 16:09:49.805144911 +0700
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/fixedptc.h ./driver/fixedptc.h
+--- /tmp/opencode/maccel-up/driver/fixedptc.h	2026-12-14 12:50:41.636924371 +0700
++++ ./driver/fixedptc.h	2026-12-10 16:09:49.805144911 +0700
 @@ -150,6 +150,26 @@
  static inline fpt div128_s64_s64(fpt dividend, fpt divisor) {
    if (divisor == 0)
@@ -399,9 +399,9 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
    fpt high = dividend >> FIXEDPT_FBITS;
    fpt low = dividend << FIXEDPT_FBITS;
  
-diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/input_handler.h driver/input_handler.h
---- /tmp/opencode/maccel-up/driver/input_handler.h	2026-12-10 15:57:45.057753569 +0700
-+++ driver/input_handler.h	2026-12-10 16:03:10.116108238 +0700
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/input_handler.h ./driver/input_handler.h
+--- /tmp/opencode/maccel-up/driver/input_handler.h	2026-12-14 12:50:41.636924371 +0700
++++ ./driver/input_handler.h	2026-12-10 16:03:10.116108238 +0700
 @@ -2,6 +2,7 @@
  #include "linux/input.h"
  #include "mouse_move.h"
@@ -604,9 +604,9 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
      {},
  };
  
-diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/maccel.c driver/maccel.c
---- /tmp/opencode/maccel-up/driver/maccel.c	2026-12-10 15:57:45.057753569 +0700
-+++ driver/maccel.c	2026-12-10 16:13:13.269188592 +0700
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/maccel.c ./driver/maccel.c
+--- /tmp/opencode/maccel-up/driver/maccel.c	2026-12-14 12:50:41.636924371 +0700
++++ ./driver/maccel.c	2026-12-10 16:13:13.269188592 +0700
 @@ -30,6 +30,7 @@
  MODULE_LICENSE("GPL");
  MODULE_AUTHOR("Gnarus-G");
@@ -615,9 +615,9 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
  module_init(driver_initialization);
  module_exit(driver_exit);
-diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/mouse_move.h driver/mouse_move.h
---- /tmp/opencode/maccel-up/driver/mouse_move.h	2026-12-10 15:57:45.057753569 +0700
-+++ driver/mouse_move.h	2026-12-10 16:02:48.057050071 +0700
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/mouse_move.h ./driver/mouse_move.h
+--- /tmp/opencode/maccel-up/driver/mouse_move.h	2026-12-14 12:50:41.636924371 +0700
++++ ./driver/mouse_move.h	2026-12-10 16:02:48.057050071 +0700
 @@ -1,35 +1,28 @@
 +#ifndef _MOUSE_MOVE_H_
 +#define _MOUSE_MOVE_H_
@@ -746,9 +746,9 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 -  injected_y = false;
 -}
 +#endif // !_MOUSE_MOVE_H_
-diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/params.h driver/params.h
---- /tmp/opencode/maccel-up/driver/params.h	2026-12-10 15:57:45.057753569 +0700
-+++ driver/params.h	2026-12-10 16:17:22.060502205 +0700
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/params.h ./driver/params.h
+--- /tmp/opencode/maccel-up/driver/params.h	2026-12-14 12:50:41.636924371 +0700
++++ ./driver/params.h	2026-12-10 16:17:22.060502205 +0700
 @@ -3,83 +3,162 @@
  
  #include "accel/mode.h"
@@ -983,9 +983,9 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  #define PARAM_FLAG(param, default_value, desc)                                 \
    unsigned char PARAM_##param = default_value;                                 \
    module_param_named(param, PARAM_##param, byte, RW_USER_GROUP);               \
-diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/speed.h driver/speed.h
---- /tmp/opencode/maccel-up/driver/speed.h	2026-12-10 15:57:45.057753569 +0700
-+++ driver/speed.h	2026-12-10 16:09:06.983263149 +0700
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/speed.h ./driver/speed.h
+--- /tmp/opencode/maccel-up/driver/speed.h	2026-12-14 12:50:41.636924371 +0700
++++ ./driver/speed.h	2026-12-10 16:09:06.983263149 +0700
 @@ -11,6 +11,14 @@
   */
  static fpt LAST_INPUT_MOUSE_SPEED = 0;
@@ -1012,9 +1012,9 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
    LAST_INPUT_MOUSE_SPEED = speed;
  
    dbg("time interval              %s", fptoa(time_ms));
-diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/tests/stability.test.c driver/tests/stability.test.c
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/tests/stability.test.c ./driver/tests/stability.test.c
 --- /tmp/opencode/maccel-up/driver/tests/stability.test.c	1970-01-01 08:00:00.000000000 +0800
-+++ driver/tests/stability.test.c	2026-12-10 16:07:02.996941086 +0700
++++ ./driver/tests/stability.test.c	2026-12-10 16:07:02.996941086 +0700
 @@ -0,0 +1,242 @@
 +#include "../accel.h"
 +#include "test_utils.h"

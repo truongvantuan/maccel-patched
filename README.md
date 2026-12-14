@@ -1,7 +1,9 @@
 # maccel-cachy
 
-A patched build of [maccel](https://github.com/Gnarus-G/maccel) 0.6.0 for this
-machine (CachyOS, kernel 7.3.8 / 6.18 LTS, Logitech G305 at 1600 DPI @ 1000 Hz).
+A patched build of [maccel](https://github.com/Gnarus-G/maccel) 0.6.0. Built and
+verified on CachyOS (kernel 7.3.8 / 6.18 LTS, Logitech G305 at 1600 DPI @
+1000 Hz); the driver is distribution independent and installs on Fedora with
+`fedora/install.sh` (DKMS, optional CLI build, Secure Boot signing helper).
 
 The upstream 0.6.0 driver is good at what it does, but it has a kernel panic
 fixed upstream *after* the release, and several hot-path bugs that only show up
@@ -147,6 +149,8 @@ change display scaling, or leave `input-dpi` at the real DPI and keep the ratio
 
 ## Build, install, uninstall
 
+### Arch / CachyOS
+
 ```bash
 ./make-package.sh                       # builds maccel-dkms-0.6.0-3-x86_64.pkg.tar.zst
 sudo pacman -U maccel-dkms-0.6.0-3-x86_64.pkg.tar.zst
@@ -156,15 +160,41 @@ The package installs the driver into `/usr/src/maccel-0.6.0.1`, registers it
 with DKMS, builds for every installed kernel, reloads the module and lets the
 udev rule restore the saved profile.
 
+### Fedora
+
+```bash
+./fedora/install.sh --with-cli
+```
+
+Installs DKMS + kernel headers, builds the driver for the running kernel, and
+optionally builds the upstream CLI/TUI with cargo (the Arch binary is linked
+against a newer glibc and will not run on Fedora). Secure Boot signing:
+`./fedora/sign-module.sh`. Details in `fedora/README.md`.
+
 `/usr/lib/modules-load.d/maccel.conf` makes the module load at boot: stock
 maccel only appears after a manual `modprobe`, so after a reboot the pointer
 came back unaccelerated until the user opened the TUI.
 
-Uninstall restores the stock package:
+Uninstall restores the stock package (Arch):
 
 ```bash
 sudo pacman -R maccel-dkms && sudo pacman -S maccel-dkms
 ```
+
+On Fedora, see `fedora/README.md` for the uninstall block.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `driver/` | patched kernel module sources (upstream `main` + local changes) |
+| `driver/tests/` | upstream test suite + `stability.test.c` (52 tests total) |
+| `patches/00-local-changes.patch` | diff against upstream `main` |
+| `tests/uinput_isolation.c` | end-to-end two-mouse test (solo / interleaved / stress / buttons) |
+| `tests/bench.c` | per-report cost benchmark |
+| `PKGBUILD`, `dkms.conf`, `maccel.install` | Arch packaging (DKMS 0.6.0.1, pkgrel 3) |
+| `fedora/` | Fedora installer, Secure Boot signing helper, notes |
+| `udev_rules/`, `maccel.sysusers`, `modules-load.conf` | distro independent integration |
 
 ## Known limits
 
@@ -172,5 +202,6 @@ sudo pacman -R maccel-dkms && sudo pacman -S maccel-dkms
 - `input-dpi` must match the mouse's real DPI; changing DPI in G HUB/Solaar
   shifts the whole curve.
 - Secure Boot: the module is unsigned. It loads here because enforcement is
-  off; with Secure Boot enforcing you would have to sign it with your MOK.
+  off; with Secure Boot enforcing you would have to sign it with your MOK
+  (`fedora/sign-module.sh`).
 - The TUI must be closed before a module reload (it holds `/dev/maccel`).
