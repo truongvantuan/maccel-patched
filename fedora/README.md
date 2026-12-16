@@ -61,7 +61,7 @@ sudo dkms uninstall maccel/0.6.0.1 && sudo dkms install maccel/0.6.0.1 --force
 ## Fedora-specific checks
 
 ```bash
-cat /sys/module/maccel/version          # 0.6.0-cachy1
+cat /sys/module/maccel/version          # 0.6.0-fedora
 cat /sys/module/maccel/parameters/ACCEL # saved profile replayed by udev
 maccel get mode
 journalctl -k -b | grep -i maccel | tail
@@ -70,6 +70,25 @@ journalctl -k -b | grep -i maccel | tail
 If the module loads but the curve is not applied, check that the udev rule ran
 and that `/var/opt/maccel/resets/` contains the `set_last_*_value.sh` scripts
 (the CLI writes them when you change a parameter).
+
+## Desktop performance configuration
+
+This desktop (HP EliteDesk 405 G6 / Ryzen 7 4750G / Radeon Vega / Logitech
+G305) is also tuned persistently for stable input and low-latency desktop use:
+
+| Path | Purpose |
+| --- | --- |
+| `/etc/tuned/profiles/desktop-performance/tuned.conf` | performance governor/EPP, boost, low dirty-write thresholds, 128 KiB NVMe readahead, no C-state pinning |
+| `/etc/tuned/ppd.conf` | maps the PPD `performance` profile to `desktop-performance` |
+| `/etc/sysctl.d/99-desktop-performance.conf` | `vm.max_map_count`, inotify watches, `vm.page-cluster=0` for zram, `nmi_watchdog=0`, `fq` + BBR |
+| `/etc/modules-load.d/network-performance.conf` | loads `tcp_bbr` and `sch_fq` before sysctl runs |
+| `/etc/systemd/system/scx-lavd.service` | optional `scx_lavd --performance` unit (installed but disabled; kernel BORE is the daily scheduler) |
+| `/etc/NetworkManager/conf.d/wifi-powersave-off.conf` | keeps Wi-Fi out of power-save |
+| `/etc/udev/rules.d/80-mouse-performance.rules` | keeps the Logitech Lightspeed receiver out of USB runtime suspend |
+| `/etc/kernel/cmdline` + `grubby` entries | passes `nmi_watchdog=0` at boot; `preempt` is already full |
+
+`dkms.conf` builds the module with `-O3 -march=native`; DKMS compiles on the
+target machine, so this adapts to the host CPU (Zen 2 / `znver2` here).
 
 ## Uninstall
 

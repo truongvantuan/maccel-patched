@@ -37,8 +37,10 @@ The CLI/TUI binary is unchanged (upstream 0.6.0); the sysfs ABI is identical, so
   are derived once when a parameter changes, then published under a seqlock.
   A report can no longer observe a half-applied `maccel set all`, and the hot
   path does no string parsing, no `fpt_div` for the DPI factor and no
-  `fpt_ln`/`fpt_div` for synchronous/natural constants. Rotation injection is
-  out-of-line and cold.
+  `fpt_ln`/`fpt_div` for synchronous/natural constants. For the Linear curve
+  with `offset == 0` (the common case) the `speed^2 / speed` divide is replaced
+  by `accel * speed`, removing a 64-bit fixed-point divide per report without
+  changing any snapshot output. Rotation injection is out-of-line and cold.
 - **Per-device runtime** (`accel_k.h`, `mouse_move.h`, `input_handler.h`):
   carry, timestamp, primed flag, axis pointers and rotation injection state
   live in `struct maccel_runtime`, allocated per `input_handle` and freed on

@@ -4,7 +4,7 @@
  * 1000 Hz and 8000 Hz polling.
  *
  * Build:
- *   gcc -O3 -mtune=znver3 -DFIXEDPT_BITS=64 -I driver -o bench tests/bench.c -lm
+ *   gcc -O3 -march=native -DFIXEDPT_BITS=64 -I driver -o bench tests/bench.c -lm
  */
 
 #include "accel.h"

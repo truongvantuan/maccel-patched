@@ -32,7 +32,7 @@ static void __exit driver_exit(void) {
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Gnarus-G");
 MODULE_DESCRIPTION("Mouse acceleration driver.");
-MODULE_VERSION("0.6.0-cachy1");
+MODULE_VERSION("0.6.0-fedora");
 
 module_init(driver_initialization);
 module_exit(driver_exit);

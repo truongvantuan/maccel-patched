@@ -64,7 +64,15 @@ __prepared_linear_sens_fun(fpt input_speed,
     return FIXEDPT_ONE;
   }
 
-  fpt sens = linear_base_fn(input_speed, args.accel, args.offset);
+  /*
+   * With a zero offset the generic formula reduces to accel * speed, but
+   * computes it as accel * (speed^2 / speed): a 64-bit fixed point divide on
+   * every report for no reason. The prepared path takes the direct form; the
+   * offset != 0 case still needs the divide.
+   */
+  fpt sens = args.offset == 0
+                 ? fpt_mul(args.accel, input_speed)
+                 : linear_base_fn(input_speed, args.accel, args.offset);
   dbg("linear: base_fn sens       %s", fptoa(args.accel));
 
   if (args.has_cap)
