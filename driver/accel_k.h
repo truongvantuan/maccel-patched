@@ -71,7 +71,7 @@ static struct accel_args parse_accel_args(void) {
   struct accel_args accel = {0};
 
   enum accel_mode mode = (enum accel_mode)PARAM_MODE;
-  if (mode > no_accel)
+  if (mode > synchronous_gain)
     mode = no_accel;
   accel.tag = mode;
 
@@ -82,6 +82,13 @@ static struct accel_args parse_accel_args(void) {
   accel.angle_rotation_deg = maccel_ANGLE_ROTATION;
 
   switch (mode) {
+  case synchronous_gain: {
+    accel.args.synchronous_gain.gamma = maccel_SYNC_GAIN_GAMMA;
+    accel.args.synchronous_gain.smooth = maccel_SYNC_GAIN_SMOOTH;
+    accel.args.synchronous_gain.motivity = maccel_SYNC_GAIN_MOTIVITY;
+    accel.args.synchronous_gain.sync_speed = maccel_SYNC_GAIN_SPEED;
+    break;
+  }
   case synchronous: {
     accel.args.synchronous.gamma = maccel_GAMMA;
     accel.args.synchronous.smooth = maccel_SMOOTH;

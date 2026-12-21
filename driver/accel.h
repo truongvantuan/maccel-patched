@@ -5,6 +5,7 @@
 #include "accel/mode.h"
 #include "accel/natural.h"
 #include "accel/synchronous.h"
+#include "accel/synchronous_gain.h"
 #include "dbg.h"
 #include "fixedptc.h"
 #include "math.h"
@@ -16,6 +17,7 @@ union __accel_args {
   struct natural_curve_args natural;
   struct linear_curve_args linear;
   struct synchronous_curve_args synchronous;
+  struct synchronous_gain_curve_args synchronous_gain;
   struct no_accel_curve_args no_accel;
 };
 
@@ -38,6 +40,7 @@ union __prepared_accel_args {
   struct prepared_natural_curve_args natural;
   struct prepared_linear_curve_args linear;
   struct prepared_synchronous_curve_args synchronous;
+  struct prepared_synchronous_gain_curve_args synchronous_gain;
   struct no_accel_curve_args no_accel;
 };
 
@@ -90,6 +93,21 @@ static inline fpt fpt_clamp(fpt value, fpt low, fpt high) {
   return value;
 }
 
+/* Bounds shared by legacy Synchronous and Synchronous Gain (same S-curve). */
+static inline void sanitize_sync_curve(fpt *gamma, fpt *smooth, fpt *motivity,
+                                       fpt *sync_speed) {
+  if (*gamma <= 0)
+    *gamma = FIXEDPT_ONE;
+  *gamma = fpt_clamp(*gamma, fpt_rconst(0.001), fpt_rconst(8.0));
+  *smooth = fpt_clamp(*smooth, 0, FIXEDPT_ONE);
+  /* ln(1) == 0 would divide by zero inside the curve. */
+  if (*motivity <= fpt_rconst(1.01))
+    *motivity = fpt_rconst(1.01);
+  *motivity = fpt_clamp(*motivity, fpt_rconst(1.01), fpt_rconst(16.0));
+  if (*sync_speed <= fpt_rconst(0.01))
+    *sync_speed = fpt_rconst(0.01);
+}
+
 static inline void sanitize_accel_args(struct accel_args *args) {
   if (args->input_dpi <= 0)
     args->input_dpi = NORMALIZED_DPI;
@@ -138,17 +156,14 @@ static inline void sanitize_accel_args(struct accel_args *args) {
   }
   case synchronous: {
     struct synchronous_curve_args *sync = &args->args.synchronous;
-    if (sync->gamma <= 0)
-      sync->gamma = FIXEDPT_ONE;
-    sync->gamma = fpt_clamp(sync->gamma, fpt_rconst(0.001), fpt_rconst(8.0));
-    sync->smooth = fpt_clamp(sync->smooth, 0, FIXEDPT_ONE);
-    /* ln(1) == 0 would divide by zero inside the curve. */
-    if (sync->motivity <= fpt_rconst(1.01))
-      sync->motivity = fpt_rconst(1.01);
-    sync->motivity = fpt_clamp(sync->motivity, fpt_rconst(1.01),
-                               fpt_rconst(16.0));
-    if (sync->sync_speed <= fpt_rconst(0.01))
-      sync->sync_speed = fpt_rconst(0.01);
+    sanitize_sync_curve(&sync->gamma, &sync->smooth, &sync->motivity,
+                        &sync->sync_speed);
+    break;
+  }
+  case synchronous_gain: {
+    struct synchronous_gain_curve_args *gain = &args->args.synchronous_gain;
+    sanitize_sync_curve(&gain->gamma, &gain->smooth, &gain->motivity,
+                        &gain->sync_speed);
     break;
   }
   case no_accel:
@@ -180,6 +195,10 @@ prepare_accel_args(struct accel_args args) {
   }
 
   switch (args.tag) {
+  case synchronous_gain:
+    prepared.args.synchronous_gain =
+        prepare_synchronous_gain_curve_args(args.args.synchronous_gain);
+    break;
   case synchronous:
     prepared.args.synchronous =
         prepare_synchronous_curve_args(args.args.synchronous);
@@ -208,6 +227,11 @@ static inline struct vector sensitivity(fpt input_speed,
   fpt sens;
 
   switch (args.tag) {
+  case synchronous_gain:
+    dbg("accel mode %d: synchronous_gain", args.tag);
+    sens = __synchronous_gain_sens_fun(input_speed,
+                                       args.args.synchronous_gain);
+    break;
   case synchronous:
     dbg("accel mode %d: synchronous", args.tag);
     sens = __synchronous_sens_fun(input_speed, args.args.synchronous);
@@ -236,6 +260,11 @@ prepared_sensitivity(fpt input_speed, struct prepared_accel_args args) {
   fpt sens;
 
   switch (args.tag) {
+  case synchronous_gain:
+    dbg("accel mode %d: synchronous_gain", args.tag);
+    sens = __prepared_synchronous_gain_sens_fun(input_speed,
+                                                args.args.synchronous_gain);
+    break;
   case synchronous:
     dbg("accel mode %d: synchronous", args.tag);
     sens = __prepared_synchronous_sens_fun(input_speed, args.args.synchronous);

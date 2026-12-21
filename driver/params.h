@@ -162,6 +162,17 @@ FPT_PARAM(MOTIVITY, 6442450944LL,
 FPT_PARAM(SYNC_SPEED, 21474836480LL,
           "Set The middle sensitivity between you min and max sensitivity");
 
+/* For Synchronous Gain Mode (mode 4) */
+
+FPT_PARAM(SYNC_GAIN_GAMMA, 4294967296LL,
+          "Control how fast Synchronous Gain changes around the midpoint.");
+FPT_PARAM(SYNC_GAIN_SMOOTH, 2147483648LL,
+          "Control the suddenness of the Synchronous Gain increase.");
+FPT_PARAM(SYNC_GAIN_MOTIVITY, 6442450944LL,
+          "Set the Synchronous Gain maximum and reciprocal minimum.");
+FPT_PARAM(SYNC_GAIN_SPEED, 21474836480LL,
+          "Set the midpoint speed for Synchronous Gain.");
+
 /* Flags */
 static int maccel_mode_set(const char *val, const struct kernel_param *kp) {
   unsigned int mode;
@@ -169,7 +180,7 @@ static int maccel_mode_set(const char *val, const struct kernel_param *kp) {
 
   if (error)
     return error;
-  if (mode > no_accel)
+  if (mode > synchronous_gain)
     return -EINVAL;
 
   *(unsigned char *)kp->arg = (unsigned char)mode;

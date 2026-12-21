@@ -48,6 +48,13 @@ static struct accel_args make_args(enum accel_mode mode) {
                                         .motivity = fpt_rconst(1.5),
                                         .sync_speed = fpt_fromint(32)};
     break;
+  case synchronous_gain:
+    args.args.synchronous_gain = (struct synchronous_gain_curve_args){
+        .gamma = fpt_rconst(0.8),
+        .smooth = fpt_rconst(0.5),
+        .motivity = fpt_rconst(1.5),
+        .sync_speed = fpt_fromint(32)};
+    break;
   default:
     break;
   }
@@ -132,6 +139,10 @@ int main(void) {
   report("linear, prepared", measure_prepared(make_args(linear), 8, 3));
   report("natural, prepared", measure_prepared(make_args(natural), 8, 3));
   report("synchronous, prepared", measure_prepared(make_args(synchronous), 8, 3));
+  /* Gain is prepared-only here: the unprepared path would rebuild its LUT
+   * on every call, which the kernel path never does. */
+  report("synchronous_gain, prepared",
+         measure_prepared(make_args(synchronous_gain), 8, 3));
   printf("(sink %lld)\n", (long long)sink);
   return 0;
 }

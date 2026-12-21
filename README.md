@@ -62,6 +62,15 @@ The CLI/TUI binary is unchanged (upstream 0.6.0); the sysfs ABI is identical, so
   `[0, 64]`, input deltas clamped to +-4096 counts and speed to 16384
   counts/ms. Out-of-range values degrade to something sane instead of a frozen
   or inverted cursor.
+- **Synchronous Gain mode** (`accel/synchronous_gain.h`, mode 4, adapted from
+  upstream PR #119): the synchronous S-curve integrated as output-velocity
+  slope (Raw Accel parity), tabulated as a 97-point log-spaced lookup table
+  that is built into the prepared configuration when a parameter changes and
+  published under the same seqlock — no extra locks or global state. New
+  typed params `SYNC_GAIN_GAMMA/SMOOTH/MOTIVITY/SYNC_GAIN_SPEED`, clamped like
+  legacy Synchronous. Modes 0-3 keep their ordinals and snapshot output; the
+  stock 0.6.0 CLI/TUI cannot select mode 4, so configure it through sysfs
+  (see below).
 - **Device match** also requires `BTN_LEFT`, so only actual pointers attach.
 - **Reference counting**: `input_put_device()` on disconnect (upstream leaks the
   device reference).
@@ -158,6 +167,27 @@ mouse; scale it by the GNOME display scale (1.14 at 125 %, 1.37 at 150 %) if you
 change display scaling, or leave `input-dpi` at the real DPI and keep the ratio
 `0.57 / (1000 / dpi)`.
 
+## Synchronous Gain (alternative mode)
+
+Mode 4 treats the synchronous S-curve as the slope of output velocity and
+integrates it (Raw Accel's Synchronous Gain), so the effective sensitivity is
+the running average of the curve: it rises smoothly from `1/motivity` toward
+`motivity` around `SYNC_GAIN_SPEED`, with no hard plateau. It is an
+alternative to the Linear profile above, not a replacement — switching modes
+never touches the other modes' parameters. The 0.6.0 CLI cannot select it;
+use sysfs (values are fixed point, `2^32` == 1.0, or plain decimals):
+
+```bash
+P=/sys/module/maccel/parameters
+sudo tee $P/SYNC_GAIN_GAMMA    <<< 4294967296    # 1.0
+sudo tee $P/SYNC_GAIN_SMOOTH   <<< 2147483648    # 0.5
+sudo tee $P/SYNC_GAIN_MOTIVITY <<< 6442450944    # 1.5
+sudo tee $P/SYNC_GAIN_SPEED    <<< 21474836480   # 5.0 counts/ms
+sudo tee $P/MODE               <<< 4             # synchronous_gain
+# back to the daily Linear profile:
+sudo tee $P/MODE               <<< 0             # linear
+```
+
 ## Build, install, uninstall
 
 ### Arch / CachyOS
@@ -199,7 +229,7 @@ On Fedora, see `fedora/README.md` for the uninstall block.
 | Path | Contents |
 | --- | --- |
 | `driver/` | patched kernel module sources (upstream `main` + local changes) |
-| `driver/tests/` | upstream test suite + `stability.test.c` (52 tests total) |
+| `driver/tests/` | upstream test suite + `stability.test.c` + `synchronous_gain.test.c` (58 tests total) |
 | `patches/00-local-changes.patch` | diff against upstream `main` |
 | `tests/uinput_isolation.c` | end-to-end two-mouse test (solo / interleaved / stress / buttons) |
 | `tests/bench.c` | per-report cost benchmark |
@@ -217,7 +247,7 @@ Every PR in `Gnarus-G/maccel` was reviewed against this tree:
 | #129 | Fix NixOS kernel module installation | Not applicable: this repo ships no Nix packaging |
 | #126 | Restore AUR publishing automation (draft) | Not applicable: local package, no CI publishing |
 | #124 | Restore angle snapping (draft) | Not integrated: draft marked "do not merge without maintainer decision", feature only |
-| #119 | Add Synchronous Gain mode | Not integrated: adds mode id 4, which the shipped 0.6.0 CLI/TUI cannot select, and collides with #113's id 4 |
+| #119 | Add Synchronous Gain mode | **Integrated locally** (adapted): mode 4 with the same LUT math, but the table lives in the prepared configuration under the seqlock, params are typed/clamped like the other modes, and modes 0-3 are unchanged. The shipped 0.6.0 CLI/TUI still cannot select it (sysfs only); upstream PR remains unmerged/conflicting |
 | #113 / #114 | Add classic acceleration mode | Not integrated: same mode-id collision; unmerged feature, no stability benefit |
 | #108 | Update PKGBUILD | Superseded: pkgver-only bump, this repo has its own PKGBUILD |
 | #101 | Profiles support (closed draft) | Not integrated: unfinished feature |

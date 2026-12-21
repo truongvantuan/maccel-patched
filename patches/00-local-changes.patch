@@ -1,5 +1,5 @@
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel/linear.h ./driver/accel/linear.h
---- /tmp/opencode/maccel-up/driver/accel/linear.h	2026-08-02 09:07:57.000000000 +0700
+--- /tmp/opencode/maccel-up/driver/accel/linear.h	2026-12-21 18:49:54.367072382 +0700
 +++ ./driver/accel/linear.h	2026-12-15 12:32:45.432099624 +0700
 @@ -11,6 +11,38 @@
    fpt output_cap;
@@ -91,8 +91,25 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +                                    prepare_linear_curve_args(args));
  }
  #endif // !__ACCEL_LINEAR_H_
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel/mode.h ./driver/accel/mode.h
+--- /tmp/opencode/maccel-up/driver/accel/mode.h	2026-12-21 18:49:54.367186006 +0700
++++ ./driver/accel/mode.h	2026-12-21 18:49:02.846278751 +0700
+@@ -1,6 +1,12 @@
+ #ifndef __ACCEL_MODE_H
+ #define __ACCEL_MODE_H
+ 
+-enum accel_mode : unsigned char { linear, natural, synchronous, no_accel };
++enum accel_mode : unsigned char {
++  linear,
++  natural,
++  synchronous,
++  no_accel,
++  synchronous_gain
++};
+ 
+ #endif // !__ACCEL_MODE_H
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel/natural.h ./driver/accel/natural.h
---- /tmp/opencode/maccel-up/driver/accel/natural.h	2026-08-02 09:07:57.000000000 +0700
+--- /tmp/opencode/maccel-up/driver/accel/natural.h	2026-12-21 18:49:54.367186006 +0700
 +++ ./driver/accel/natural.h	2026-12-14 14:05:02.702211456 +0700
 @@ -9,40 +9,62 @@
    fpt limit;
@@ -173,8 +190,211 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +                                     prepare_natural_curve_args(args));
 +}
  #endif
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel/synchronous_gain.h ./driver/accel/synchronous_gain.h
+--- /tmp/opencode/maccel-up/driver/accel/synchronous_gain.h	1970-01-01 08:00:00.000000000 +0800
++++ ./driver/accel/synchronous_gain.h	2026-12-21 18:49:02.864278967 +0700
+@@ -0,0 +1,199 @@
++#ifndef __ACCEL_SYNCHRONOUS_GAIN_H_
++#define __ACCEL_SYNCHRONOUS_GAIN_H_
++
++#include "../fixedptc.h"
++
++/*
++ * Synchronous Gain (upstream PR #119, adapted to the local prepared
++ * configuration): the synchronous S-curve is treated as the slope of output
++ * velocity and integrated, so the effective sensitivity is the running
++ * average of the curve (Raw Accel parity). The integral is tabulated in a
++ * logarithmically spaced lookup table that is rebuilt only when parameters
++ * change; the hot path is one lookup plus interpolation.
++ *
++ * Upstream publishes its table through a private rwlock/mutex pair and a
++ * thread-local cache for userspace. Locally the table lives in the prepared
++ * configuration instead, so it inherits the seqlock publishing in accel_k.h
++ * and needs no extra locking or global state.
++ */
++#define SYNCHRONOUS_GAIN_LUT_START -3
++#define SYNCHRONOUS_GAIN_LUT_STOP 9
++#define SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE 8
++#define SYNCHRONOUS_GAIN_LUT_SIZE                                              \
++  ((SYNCHRONOUS_GAIN_LUT_STOP - SYNCHRONOUS_GAIN_LUT_START) *                  \
++       SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE +                                \
++   1)
++
++struct synchronous_gain_curve_args {
++  fpt gamma;
++  fpt smooth;
++  fpt motivity;
++  fpt sync_speed;
++};
++
++struct synchronous_gain_lut {
++  fpt velocity[SYNCHRONOUS_GAIN_LUT_SIZE];
++};
++
++struct prepared_synchronous_gain_curve_args {
++  struct synchronous_gain_lut lut;
++};
++
++static inline fpt __synchronous_gain_ln(fpt value) {
++  const fpt ln_two = fpt_rconst(0.69314718055994530942);
++  int exponent = 0;
++
++  if (value <= 0)
++    return fpt_ln(value);
++  while (value < FIXEDPT_ONE) {
++    value <<= 1;
++    exponent--;
++  }
++  return fpt_ln(value) + fpt_mul(fpt_fromint(exponent), ln_two);
++}
++
++static inline fpt __synchronous_gain_tanh(fpt value) {
++#if FIXEDPT_BITS == 64
++  const fpt saturation = fpt_fromint(10);
++#else
++  const fpt saturation = fpt_fromint(5);
++#endif
++
++  if (value >= saturation)
++    return FIXEDPT_ONE;
++  if (value <= -saturation)
++    return -FIXEDPT_ONE;
++  return fpt_tanh(value);
++}
++
++static inline fpt
++__synchronous_gain_activation(fpt input_speed,
++                              struct synchronous_gain_curve_args args) {
++  fpt log_motivity = __synchronous_gain_ln(args.motivity);
++  fpt gamma_const = fpt_div(args.gamma, log_motivity);
++  fpt log_syncspeed = __synchronous_gain_ln(args.sync_speed);
++  fpt sharpness = args.smooth == 0 ? fpt_rconst(16.0)
++                                   : fpt_div(fpt_rconst(0.5), args.smooth);
++  int use_linear_clamp = sharpness >= fpt_rconst(16.0);
++  fpt sharpness_recip = fpt_div(FIXEDPT_ONE, sharpness);
++
++  if (use_linear_clamp) {
++    fpt log_space = fpt_mul(
++        gamma_const, (__synchronous_gain_ln(input_speed) - log_syncspeed));
++
++    if (log_space < -FIXEDPT_ONE)
++      return fpt_div(FIXEDPT_ONE, args.motivity);
++    if (log_space > FIXEDPT_ONE)
++      return args.motivity;
++    return fpt_exp(fpt_mul(log_space, log_motivity));
++  }
++
++  if (input_speed == args.sync_speed)
++    return FIXEDPT_ONE;
++
++  {
++    fpt log_diff = __synchronous_gain_ln(input_speed) - log_syncspeed;
++
++    if (log_diff > 0) {
++      fpt log_space = fpt_mul(gamma_const, log_diff);
++      fpt exponent =
++          fpt_pow(__synchronous_gain_tanh(fpt_pow(log_space, sharpness)),
++                  sharpness_recip);
++      return fpt_exp(fpt_mul(exponent, log_motivity));
++    } else {
++      fpt log_space = fpt_mul(-gamma_const, log_diff);
++      fpt exponent =
++          -fpt_pow(__synchronous_gain_tanh(fpt_pow(log_space, sharpness)),
++                   sharpness_recip);
++      return fpt_exp(fpt_mul(exponent, log_motivity));
++    }
++  }
++}
++
++static inline fpt __synchronous_gain_pow2(int exponent) {
++  if (exponent >= 0)
++    return fpt_fromint(1 << exponent);
++  return FIXEDPT_ONE >> -exponent;
++}
++
++static inline fpt __synchronous_gain_x(int index) {
++  int octave = index / SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE;
++  int step = index % SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE;
++  fpt octave_start =
++      __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_START + octave);
++
++  return fpt_mul(fpt_fromint(step + SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE),
++                 fpt_div(octave_start,
++                         fpt_fromint(SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE)));
++}
++
++static inline void
++__synchronous_gain_lut_init(struct synchronous_gain_lut *lut,
++                            struct synchronous_gain_curve_args args) {
++  fpt sum = 0;
++  fpt previous_x = 0;
++  int i;
++
++  for (i = 0; i < SYNCHRONOUS_GAIN_LUT_SIZE; i++) {
++    fpt x = __synchronous_gain_x(i);
++    fpt interval = fpt_div(x - previous_x, fpt_fromint(2));
++
++    sum += fpt_mul(__synchronous_gain_activation(previous_x + interval, args),
++                   interval);
++    sum += fpt_mul(__synchronous_gain_activation(x, args), interval);
++    lut->velocity[i] = sum;
++    previous_x = x;
++  }
++}
++
++static inline fpt
++__synchronous_gain_lut_lookup(fpt input_speed,
++                              const struct synchronous_gain_lut *lut) {
++  const fpt x_start = __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_START);
++  int exponent = SYNCHRONOUS_GAIN_LUT_START;
++  fpt base;
++  fpt index_f;
++  int index;
++  fpt velocity;
++
++  if (input_speed <= x_start)
++    return fpt_div(lut->velocity[0], x_start);
++
++  while (exponent < SYNCHRONOUS_GAIN_LUT_STOP - 1 &&
++         input_speed >= __synchronous_gain_pow2(exponent + 1))
++    exponent++;
++
++  base = __synchronous_gain_pow2(exponent);
++  index_f = fpt_fromint((exponent - SYNCHRONOUS_GAIN_LUT_START) *
++                        SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE) +
++            fpt_mul(fpt_div(input_speed - base, base),
++                    fpt_fromint(SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE));
++  index = fpt_toint(index_f);
++  if (index > SYNCHRONOUS_GAIN_LUT_SIZE - 2)
++    index = SYNCHRONOUS_GAIN_LUT_SIZE - 2;
++
++  velocity = lut->velocity[index] +
++             fpt_mul(index_f - fpt_fromint(index),
++                     lut->velocity[index + 1] - lut->velocity[index]);
++  return fpt_div(velocity, input_speed);
++}
++
++static inline struct prepared_synchronous_gain_curve_args
++prepare_synchronous_gain_curve_args(struct synchronous_gain_curve_args args) {
++  struct prepared_synchronous_gain_curve_args prepared;
++  __synchronous_gain_lut_init(&prepared.lut, args);
++  return prepared;
++}
++
++static inline fpt __prepared_synchronous_gain_sens_fun(
++    fpt input_speed, struct prepared_synchronous_gain_curve_args args) {
++  return __synchronous_gain_lut_lookup(input_speed, &args.lut);
++}
++
++static inline fpt __synchronous_gain_sens_fun(
++    fpt input_speed, struct synchronous_gain_curve_args args) {
++  return __prepared_synchronous_gain_sens_fun(
++      input_speed, prepare_synchronous_gain_curve_args(args));
++}
++
++#endif
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel/synchronous.h ./driver/accel/synchronous.h
---- /tmp/opencode/maccel-up/driver/accel/synchronous.h	2026-08-02 09:07:57.000000000 +0700
+--- /tmp/opencode/maccel-up/driver/accel/synchronous.h	2026-12-21 18:49:54.367186006 +0700
 +++ ./driver/accel/synchronous.h	2026-12-14 14:05:02.702211456 +0700
 @@ -10,55 +10,83 @@
    fpt sync_speed;
@@ -288,9 +508,25 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +}
  #endif
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel.h ./driver/accel.h
---- /tmp/opencode/maccel-up/driver/accel.h	2026-08-02 09:07:57.000000000 +0700
-+++ ./driver/accel.h	2026-12-14 14:05:02.701974378 +0700
-@@ -29,8 +29,175 @@
+--- /tmp/opencode/maccel-up/driver/accel.h	2026-12-21 18:49:54.367072382 +0700
++++ ./driver/accel.h	2026-12-21 18:49:11.429381847 +0700
+@@ -5,6 +5,7 @@
+ #include "accel/mode.h"
+ #include "accel/natural.h"
+ #include "accel/synchronous.h"
++#include "accel/synchronous_gain.h"
+ #include "dbg.h"
+ #include "fixedptc.h"
+ #include "math.h"
+@@ -16,6 +17,7 @@
+   struct natural_curve_args natural;
+   struct linear_curve_args linear;
+   struct synchronous_curve_args synchronous;
++  struct synchronous_gain_curve_args synchronous_gain;
+   struct no_accel_curve_args no_accel;
+ };
+ 
+@@ -29,8 +31,192 @@
    union __accel_args args;
  };
  
@@ -303,6 +539,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  struct prepared_natural_curve_args natural;
 +  struct prepared_linear_curve_args linear;
 +  struct prepared_synchronous_curve_args synchronous;
++  struct prepared_synchronous_gain_curve_args synchronous_gain;
 +  struct no_accel_curve_args no_accel;
 +};
 +
@@ -355,6 +592,21 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  return value;
 +}
 +
++/* Bounds shared by legacy Synchronous and Synchronous Gain (same S-curve). */
++static inline void sanitize_sync_curve(fpt *gamma, fpt *smooth, fpt *motivity,
++                                       fpt *sync_speed) {
++  if (*gamma <= 0)
++    *gamma = FIXEDPT_ONE;
++  *gamma = fpt_clamp(*gamma, fpt_rconst(0.001), fpt_rconst(8.0));
++  *smooth = fpt_clamp(*smooth, 0, FIXEDPT_ONE);
++  /* ln(1) == 0 would divide by zero inside the curve. */
++  if (*motivity <= fpt_rconst(1.01))
++    *motivity = fpt_rconst(1.01);
++  *motivity = fpt_clamp(*motivity, fpt_rconst(1.01), fpt_rconst(16.0));
++  if (*sync_speed <= fpt_rconst(0.01))
++    *sync_speed = fpt_rconst(0.01);
++}
++
 +static inline void sanitize_accel_args(struct accel_args *args) {
 +  if (args->input_dpi <= 0)
 +    args->input_dpi = NORMALIZED_DPI;
@@ -403,17 +655,14 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  }
 +  case synchronous: {
 +    struct synchronous_curve_args *sync = &args->args.synchronous;
-+    if (sync->gamma <= 0)
-+      sync->gamma = FIXEDPT_ONE;
-+    sync->gamma = fpt_clamp(sync->gamma, fpt_rconst(0.001), fpt_rconst(8.0));
-+    sync->smooth = fpt_clamp(sync->smooth, 0, FIXEDPT_ONE);
-+    /* ln(1) == 0 would divide by zero inside the curve. */
-+    if (sync->motivity <= fpt_rconst(1.01))
-+      sync->motivity = fpt_rconst(1.01);
-+    sync->motivity = fpt_clamp(sync->motivity, fpt_rconst(1.01),
-+                               fpt_rconst(16.0));
-+    if (sync->sync_speed <= fpt_rconst(0.01))
-+      sync->sync_speed = fpt_rconst(0.01);
++    sanitize_sync_curve(&sync->gamma, &sync->smooth, &sync->motivity,
++                        &sync->sync_speed);
++    break;
++  }
++  case synchronous_gain: {
++    struct synchronous_gain_curve_args *gain = &args->args.synchronous_gain;
++    sanitize_sync_curve(&gain->gamma, &gain->smooth, &gain->motivity,
++                        &gain->sync_speed);
 +    break;
 +  }
 +  case no_accel:
@@ -445,6 +694,10 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  }
 +
 +  switch (args.tag) {
++  case synchronous_gain:
++    prepared.args.synchronous_gain =
++        prepare_synchronous_gain_curve_args(args.args.synchronous_gain);
++    break;
 +  case synchronous:
 +    prepared.args.synchronous =
 +        prepare_synchronous_curve_args(args.args.synchronous);
@@ -466,7 +719,19 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  /**
   * Calculate the factor by which to multiply the input vector
   * in order to get the desired output speed.
-@@ -64,36 +231,59 @@
+@@ -41,6 +227,11 @@
+   fpt sens;
+ 
+   switch (args.tag) {
++  case synchronous_gain:
++    dbg("accel mode %d: synchronous_gain", args.tag);
++    sens = __synchronous_gain_sens_fun(input_speed,
++                                       args.args.synchronous_gain);
++    break;
+   case synchronous:
+     dbg("accel mode %d: synchronous", args.tag);
+     sens = __synchronous_sens_fun(input_speed, args.args.synchronous);
+@@ -64,36 +255,64 @@
    return (struct vector){sens, fpt_mul(sens, args.yx_ratio)};
  }
  
@@ -480,6 +745,11 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 -  static fpt carry_x = 0;
 -  static fpt carry_y = 0;
 +  switch (args.tag) {
++  case synchronous_gain:
++    dbg("accel mode %d: synchronous_gain", args.tag);
++    sens = __prepared_synchronous_gain_sens_fun(input_speed,
++                                                args.args.synchronous_gain);
++    break;
 +  case synchronous:
 +    dbg("accel mode %d: synchronous", args.tag);
 +    sens = __prepared_synchronous_sens_fun(input_speed, args.args.synchronous);
@@ -551,7 +821,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
      dbg("rotated x:               %s", fptoa(dx_rot));
      dbg("rotated y:               %s", fptoa(dy_rot));
-@@ -101,27 +291,27 @@
+@@ -101,27 +320,27 @@
      dx = dx_rot;
      dy = dy_rot;
    }
@@ -587,7 +857,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
    dbg("out: x                     %s", fptoa(dx_out));
    dbg("out: y                     %s", fptoa(dy_out));
-@@ -131,10 +321,26 @@
+@@ -131,10 +350,26 @@
  
    dbg("out (int conversion)      (%d, %d)", *x, *y);
  
@@ -596,8 +866,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  carry->x = fpt_sub(dx_out, fpt_fromint(*x));
 +  carry->y = fpt_sub(dy_out, fpt_fromint(*y));
 +}
- 
--  dbg("carry                     (%s, %s)", fptoa(carry_x), fptoa(carry_x));
++
 +/*
 + * Convenience wrappers: prepare on the fly. The kernel input path uses the
 + * cached prepared configuration instead; these keep the userspace tests and
@@ -609,7 +878,8 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  f_accelerate_prepared(x, y, time_interval_ms, prepare_accel_args(args),
 +                        carry);
 +}
-+
+ 
+-  dbg("carry                     (%s, %s)", fptoa(carry_x), fptoa(carry_x));
 +static inline void f_accelerate(int *x, int *y, fpt time_interval_ms,
 +                                struct accel_args args) {
 +  static struct accel_carry carry;
@@ -618,9 +888,9 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
  #endif
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel_k.h ./driver/accel_k.h
---- /tmp/opencode/maccel-up/driver/accel_k.h	2026-08-02 09:07:57.000000000 +0700
-+++ ./driver/accel_k.h	2026-12-14 14:05:02.702211456 +0700
-@@ -6,38 +6,99 @@
+--- /tmp/opencode/maccel-up/driver/accel_k.h	2026-12-21 18:49:54.367186006 +0700
++++ ./driver/accel_k.h	2026-12-21 18:49:13.437405967 +0700
+@@ -6,38 +6,106 @@
  #include "accel/mode.h"
  #include "fixedptc.h"
  #include "linux/ktime.h"
@@ -691,7 +961,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
 -  enum accel_mode mode = PARAM_MODE;
 +  enum accel_mode mode = (enum accel_mode)PARAM_MODE;
-+  if (mode > no_accel)
++  if (mode > synchronous_gain)
 +    mode = no_accel;
    accel.tag = mode;
  
@@ -706,6 +976,13 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  accel.angle_rotation_deg = maccel_ANGLE_ROTATION;
  
    switch (mode) {
++  case synchronous_gain: {
++    accel.args.synchronous_gain.gamma = maccel_SYNC_GAIN_GAMMA;
++    accel.args.synchronous_gain.smooth = maccel_SYNC_GAIN_SMOOTH;
++    accel.args.synchronous_gain.motivity = maccel_SYNC_GAIN_MOTIVITY;
++    accel.args.synchronous_gain.sync_speed = maccel_SYNC_GAIN_SPEED;
++    break;
++  }
    case synchronous: {
 -    accel.args.synchronous.gamma = atofp(PARAM_GAMMA);
 -    accel.args.synchronous.smooth = atofp(PARAM_SMOOTH);
@@ -736,7 +1013,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
      break;
    }
    case no_accel:
-@@ -47,41 +108,82 @@
+@@ -47,41 +115,82 @@
    return accel;
  }
  
@@ -844,7 +1121,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
  #endif // !_ACCELK_H_
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/fixedptc.h ./driver/fixedptc.h
---- /tmp/opencode/maccel-up/driver/fixedptc.h	2026-08-02 09:07:57.000000000 +0700
+--- /tmp/opencode/maccel-up/driver/fixedptc.h	2026-12-21 18:49:54.367186006 +0700
 +++ ./driver/fixedptc.h	2026-12-14 14:05:02.702211456 +0700
 @@ -79,6 +79,7 @@
  #include <linux/stddef.h>
@@ -891,7 +1168,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
    int sign = 0;
  
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/input_handler.h ./driver/input_handler.h
---- /tmp/opencode/maccel-up/driver/input_handler.h	2026-08-02 09:07:57.000000000 +0700
+--- /tmp/opencode/maccel-up/driver/input_handler.h	2026-12-21 18:49:54.367186006 +0700
 +++ ./driver/input_handler.h	2026-12-14 14:05:02.702211456 +0700
 @@ -2,6 +2,7 @@
  #include "linux/input.h"
@@ -1171,7 +1448,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  };
  
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/maccel.c ./driver/maccel.c
---- /tmp/opencode/maccel-up/driver/maccel.c	2026-08-02 09:07:57.000000000 +0700
+--- /tmp/opencode/maccel-up/driver/maccel.c	2026-12-21 18:49:54.367186006 +0700
 +++ ./driver/maccel.c	2026-12-14 14:21:56.452936192 +0700
 @@ -7,6 +7,8 @@
   */
@@ -1191,7 +1468,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  module_init(driver_initialization);
  module_exit(driver_exit);
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/Makefile ./driver/Makefile
---- /tmp/opencode/maccel-up/driver/Makefile	2026-08-02 09:07:57.000000000 +0700
+--- /tmp/opencode/maccel-up/driver/Makefile	2026-12-21 18:49:54.367072382 +0700
 +++ ./driver/Makefile	2026-12-14 14:05:02.701974378 +0700
 @@ -28,4 +28,4 @@
  
@@ -1200,7 +1477,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 -	DRIVER_CFLAGS="$(DRIVER_CFLAGS)" TEST_NAME=$(name) sh tests/run_tests.sh
 +	DRIVER_CFLAGS="$(DRIVER_CFLAGS)" TEST_NAME=$(name) bash tests/run_tests.sh
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/mouse_move.h ./driver/mouse_move.h
---- /tmp/opencode/maccel-up/driver/mouse_move.h	2026-08-02 09:07:57.000000000 +0700
+--- /tmp/opencode/maccel-up/driver/mouse_move.h	2026-12-21 18:49:54.367186006 +0700
 +++ ./driver/mouse_move.h	2026-12-14 14:05:02.702211456 +0700
 @@ -1,35 +1,28 @@
 +#ifndef _MOUSE_MOVE_H_
@@ -1331,9 +1608,9 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 -}
 +#endif // !_MOUSE_MOVE_H_
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/params.h ./driver/params.h
---- /tmp/opencode/maccel-up/driver/params.h	2026-08-02 09:07:57.000000000 +0700
-+++ ./driver/params.h	2026-12-14 14:05:02.702211456 +0700
-@@ -3,86 +3,192 @@
+--- /tmp/opencode/maccel-up/driver/params.h	2026-12-21 18:49:54.367186006 +0700
++++ ./driver/params.h	2026-12-21 18:49:13.431405895 +0700
+@@ -3,86 +3,203 @@
  
  #include "accel/mode.h"
  #include "fixedptc.h"
@@ -1566,6 +1843,17 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +FPT_PARAM(SYNC_SPEED, 21474836480LL,
 +          "Set The middle sensitivity between you min and max sensitivity");
 +
++/* For Synchronous Gain Mode (mode 4) */
++
++FPT_PARAM(SYNC_GAIN_GAMMA, 4294967296LL,
++          "Control how fast Synchronous Gain changes around the midpoint.");
++FPT_PARAM(SYNC_GAIN_SMOOTH, 2147483648LL,
++          "Control the suddenness of the Synchronous Gain increase.");
++FPT_PARAM(SYNC_GAIN_MOTIVITY, 6442450944LL,
++          "Set the Synchronous Gain maximum and reciprocal minimum.");
++FPT_PARAM(SYNC_GAIN_SPEED, 21474836480LL,
++          "Set the midpoint speed for Synchronous Gain.");
++
 +/* Flags */
 +static int maccel_mode_set(const char *val, const struct kernel_param *kp) {
 +  unsigned int mode;
@@ -1573,7 +1861,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +
 +  if (error)
 +    return error;
-+  if (mode > no_accel)
++  if (mode > synchronous_gain)
 +    return -EINVAL;
 +
 +  *(unsigned char *)kp->arg = (unsigned char)mode;
@@ -1599,7 +1887,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
  PARAM_FLAG(MODE, linear, "Desired type of acceleration.");
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/speed.h ./driver/speed.h
---- /tmp/opencode/maccel-up/driver/speed.h	2026-08-02 09:07:57.000000000 +0700
+--- /tmp/opencode/maccel-up/driver/speed.h	2026-12-21 18:49:54.367186006 +0700
 +++ ./driver/speed.h	2026-12-14 14:05:02.702211456 +0700
 @@ -11,6 +11,14 @@
   */
@@ -1871,5 +2159,163 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +int main(int argc, char **argv) {
 +  TEST_MAIN_BEGIN();
 +  RUN_SUITE(stability);
++  GREATEST_MAIN_END();
++}
+diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/tests/synchronous_gain.test.c ./driver/tests/synchronous_gain.test.c
+--- /tmp/opencode/maccel-up/driver/tests/synchronous_gain.test.c	1970-01-01 08:00:00.000000000 +0800
++++ ./driver/tests/synchronous_gain.test.c	2026-12-21 18:49:19.655480655 +0700
+@@ -0,0 +1,154 @@
++#include "../accel.h"
++#include "test_utils.h"
++
++static int fpt_near(fpt actual, fpt expected, fpt tolerance) {
++  return fpt_abs(actual - expected) <= tolerance;
++}
++
++static struct synchronous_gain_curve_args gain_test_args(void) {
++  return (struct synchronous_gain_curve_args){
++      .gamma = fpt_rconst(0.8),
++      .smooth = fpt_rconst(0.5),
++      .motivity = fpt_rconst(1.5),
++      .sync_speed = fpt_rconst(32),
++  };
++}
++
++TEST existing_mode_ordinals_preserved(void) {
++  /* Modes 0-3 keep their upstream ids; Synchronous Gain is appended as 4. */
++  ASSERT_EQ(0, linear);
++  ASSERT_EQ(1, natural);
++  ASSERT_EQ(2, synchronous);
++  ASSERT_EQ(3, no_accel);
++  ASSERT_EQ(4, synchronous_gain);
++  PASS();
++}
++
++TEST matches_raw_accel_reference(void) {
++  struct synchronous_gain_lut lut;
++#if FIXEDPT_BITS == 64
++  const fpt tolerance = fpt_rconst(0.0002);
++#else
++  const fpt tolerance = fpt_rconst(0.002);
++#endif
++
++  __synchronous_gain_lut_init(&lut, gain_test_args());
++
++  ASSERT(fpt_near(__synchronous_gain_lut_lookup(fpt_rconst(0.125), &lut),
++                  fpt_rconst(0.6666666668), tolerance));
++  ASSERT(fpt_near(__synchronous_gain_lut_lookup(fpt_rconst(5), &lut),
++                  fpt_rconst(0.6667458263), tolerance));
++  ASSERT(fpt_near(__synchronous_gain_lut_lookup(fpt_rconst(32), &lut),
++                  fpt_rconst(0.7544606092), tolerance));
++  ASSERT(fpt_near(__synchronous_gain_lut_lookup(fpt_rconst(512), &lut),
++                  fpt_rconst(1.4372989449), tolerance));
++  ASSERT(fpt_near(__synchronous_gain_lut_lookup(fpt_rconst(1024), &lut),
++                  fpt_rconst(1.4686379769), tolerance));
++  PASS();
++}
++
++TEST clamps_sensitivity_below_first_point(void) {
++  struct synchronous_gain_lut lut;
++
++  __synchronous_gain_lut_init(&lut, gain_test_args());
++
++  ASSERT_EQ(__synchronous_gain_lut_lookup(fpt_rconst(0.125), &lut),
++            __synchronous_gain_lut_lookup(fpt_rconst(0.01), &lut));
++  PASS();
++}
++
++TEST prepared_path_matches_lut(void) {
++  struct synchronous_gain_curve_args args = gain_test_args();
++  struct prepared_synchronous_gain_curve_args prepared =
++      prepare_synchronous_gain_curve_args(args);
++  struct accel_args accel_args = {
++      .sens_mult = FIXEDPT_ONE,
++      .yx_ratio = FIXEDPT_ONE,
++      .input_dpi = fpt_fromint(1000),
++      .tag = synchronous_gain,
++      .args = (union __accel_args){.synchronous_gain = args},
++  };
++  struct prepared_accel_args prepared_args = prepare_accel_args(accel_args);
++
++  ASSERT_EQ(__synchronous_gain_lut_lookup(fpt_rconst(32), &prepared.lut),
++            __prepared_synchronous_gain_sens_fun(fpt_rconst(32), prepared));
++  ASSERT_EQ(__prepared_synchronous_gain_sens_fun(fpt_rconst(32), prepared),
++            prepared_sensitivity(fpt_rconst(32), prepared_args).x);
++  PASS();
++}
++
++TEST is_a_separate_acceleration_mode(void) {
++  struct accel_args gain_args = {
++      .sens_mult = FIXEDPT_ONE,
++      .yx_ratio = FIXEDPT_ONE,
++      .tag = synchronous_gain,
++      .args = (union __accel_args){.synchronous_gain = gain_test_args()},
++  };
++  struct accel_args legacy_args = {
++      .sens_mult = FIXEDPT_ONE,
++      .yx_ratio = FIXEDPT_ONE,
++      .tag = synchronous,
++      .args =
++          (union __accel_args){
++              .synchronous =
++                  {
++                      .gamma = fpt_rconst(0.8),
++                      .smooth = fpt_rconst(0.5),
++                      .motivity = fpt_rconst(1.5),
++                      .sync_speed = fpt_rconst(32),
++                  },
++          },
++  };
++  struct vector gain = sensitivity(fpt_rconst(32), gain_args);
++  struct vector legacy = sensitivity(fpt_rconst(32), legacy_args);
++
++  ASSERT(fpt_near(gain.x, fpt_rconst(0.7544606092), fpt_rconst(0.0002)));
++  ASSERT_EQ(FIXEDPT_ONE, legacy.x);
++  PASS();
++}
++
++TEST invalid_params_are_sanitized(void) {
++  struct accel_args args = {
++      .sens_mult = FIXEDPT_ONE,
++      .yx_ratio = FIXEDPT_ONE,
++      .input_dpi = fpt_fromint(1000),
++      .tag = synchronous_gain,
++      .args =
++          (union __accel_args){
++              .synchronous_gain =
++                  {
++                      .gamma = 0,
++                      .smooth = fpt_rconst(2.0),
++                      .motivity = fpt_rconst(0.5),
++                      .sync_speed = 0,
++                  },
++          },
++  };
++
++  sanitize_accel_args(&args);
++
++  ASSERT(args.args.synchronous_gain.gamma > 0);
++  ASSERT(args.args.synchronous_gain.smooth <= FIXEDPT_ONE);
++  ASSERT(args.args.synchronous_gain.motivity > FIXEDPT_ONE);
++  ASSERT(args.args.synchronous_gain.sync_speed > 0);
++  /* And the sanitized curve still produces a finite, positive gain. */
++  ASSERT(sensitivity(fpt_rconst(10), args).x > 0);
++  PASS();
++}
++
++SUITE(synchronous_gain_tests) {
++  RUN_TEST(existing_mode_ordinals_preserved);
++  RUN_TEST(matches_raw_accel_reference);
++  RUN_TEST(clamps_sensitivity_below_first_point);
++  RUN_TEST(prepared_path_matches_lut);
++  RUN_TEST(is_a_separate_acceleration_mode);
++  RUN_TEST(invalid_params_are_sanitized);
++}
++
++GREATEST_MAIN_DEFS();
++
++int main(int argc, char **argv) {
++  TEST_MAIN_BEGIN();
++  RUN_SUITE(synchronous_gain_tests);
 +  GREATEST_MAIN_END();
 +}
