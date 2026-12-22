@@ -99,19 +99,37 @@ parameters. The mode switch (`set mode synchronous-gain`) is a separate
 command — omitting it leaves the previous mode active (this bit once during
 testing; `maccel get mode` always shows what's really running).
 
-**Windows-fitted gain tuning (now active for evaluation, 2026-12-22):**
-gamma 0.5, smooth 0.03, motivity 2.2, sync-speed 3.65, sens-mult 2.0 —
-fitted against the Raw Accel Windows EPP velocity points above (exact
-fixed-point log-RMSE 0.031 over 0.05–300 counts/ms; old 0.7/0.7/2.1/3.0
-fit was 0.078 and measured probe 31.4 vs 31.9 predicted). Gain mode at
-defaults feels slow because its low-speed factor is 1/motivity (~0.67×)
-compounded through sens-mult and the 0.625 DPI factor; raise `sens-mult` to
-compensate. The live profile was switched from the saved daily Linear
-profile to this fitted gain profile for a real-use experiment; the Linear
-snapshot is at `~/maccel-backups/20261222-101331-linear-pre-gain/` (see
+**Gain-mode profiles evaluated (2026-12-22):**
+
+1. **Current live profile — Windows acceleration off, flat 1:1.**
+   The user normally disables Enhance Pointer Precision on Windows, so the
+   live mode-4 profile is set to reproduce a constant 1:1 response while
+   still exercising Synchronous Gain:
+   `gamma 0.5, smooth 0.03, motivity 1.01, sync-speed 16384,
+   sens-mult 1.616` at 1600 DPI. `motivity 1.01` is the sanitized minimum
+   (curve floor `1/1.01`), `sync-speed 16384` is far above any real mouse
+   speed so the gain curve stays at that floor, and `sens-mult 1.616 =
+   (1/0.625)·1.01` cancels the 1600-DPI normalization. Exact fixed-point
+   measurement gives effective raw sensitivity `1.0001` at every speed from
+   0.005 to 1000 counts/ms.
+2. **Windows EPP accelerated fit (previous live profile, reference).**
+   `gamma 0.5, smooth 0.03, motivity 2.2, sync-speed 3.65, sens-mult 2.0`:
+   exact fixed-point log-RMSE 0.031 against the Raw Accel Windows EPP
+   velocity points (0.05–300 counts/ms; low 0.568, high within 1–2%).
+3. **Saved Linear-profile match (alternative).**
+   To make mode 4 track the saved daily Linear mode (accel 0.15, offset 0,
+   cap 3.9, sens-mult 0.65 at 1600 DPI): `gamma 0.5, smooth 0.03,
+   motivity 2.013, sync-speed 3.094, sens-mult 1.367` — exact fixed-point
+   log-RMSE 0.048. Synchronous Gain has an S-shape/asymptotic approach and
+   cannot duplicate Linear's hard cap, so its error is largest at the
+   30–40 counts/ms corner (~13%) and high speeds overshoot ~5%.
+
+`Smooth ≤ 0.03125` selects the linear-clamp branch, avoiding fixed-point
+`pow`/`tanh` precision drift seen with `smooth 0.05`. Gain mode at defaults
+feels slow because its low-speed factor is `1/motivity` compounded through
+sens-mult and the 0.625 DPI factor. The saved Linear profile is at
+`~/maccel-backups/20261222-101331-linear-pre-gain/` (see
 [08](08-rollback-and-troubleshooting.md)) and restores in one command.
-To match the old Linear low-speed feel instead of full Windows speed, scale
-`sens-mult` down to ≈1.43 (2.0 × 0.65/0.91).
 
 **Sysfs-only path** (only needed with the old upstream 0.6.0 CLI; the
 `fedora/install.sh --with-cli` default now installs the gain-capable 0.7.0

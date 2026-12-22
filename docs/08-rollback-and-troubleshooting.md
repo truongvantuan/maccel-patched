@@ -30,17 +30,20 @@ profile was re-applied (MODE=4).
 
 ## Current live profile (for the gain experiment)
 
-MODE=4 `synchronous_gain`, Windows-EPP fitted:
+MODE=4 `synchronous_gain`, flat 1:1 matching Windows acceleration-off:
 `SYNC_GAIN_GAMMA` 0.5 (2147483648),
 `SYNC_GAIN_SMOOTH` 0.03 (128849019),
-`SYNC_GAIN_MOTIVITY` 2.2 (9448928051),
-`SYNC_GAIN_SPEED` 3.65 (15676630630),
-`SENS_MULT` 2.0 (8589934592),
+`SYNC_GAIN_MOTIVITY` 1.01 (4337916969),
+`SYNC_GAIN_SPEED` 16384 (70368744177664),
+`SENS_MULT` 1.616 (6940667150),
 `INPUT_DPI` 1600, `YX_RATIO` 1.0, `ANGLE_ROTATION` 0.
+Exact fixed-point effective raw sensitivity is 1.0001 from 0.005 to
+1000 counts/ms.
 
-(Previously tried in this session: 0.7/0.7/2.1/3.0/1.91 then
-0.5/0.05/2.2/3.65/2.0; the latter hit fixed-point tanh drift and was
-replaced with the `smooth 0.03` linear-clamp fit.)
+(Previously tried in this session: 0.7/0.7/2.1/3.0/1.91; 0.5/0.05/2.2/
+3.65/2.0 which hit fixed-point tanh drift; Windows-EPP fit 0.5/0.03/2.2/
+3.65/2.0 with log-RMSE 0.031. All remain documented in
+[03](03-modes-and-configuration.md).)
 
 ## Roll back (immediate + survives reboot)
 

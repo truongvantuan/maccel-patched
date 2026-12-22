@@ -220,7 +220,15 @@ Highlights:
   Raw Accel's default Windows EPP velocity points (1.505,0.8555),
   (4.375,3.3097), (13.51,15.1748), (140,354.7027). The previous 0.7/0.7 fit
   had log-RMSE 0.078; a floating-point fit at smooth 0.05 exposed a 26%
-  fixed-point tanh/pow drift in C, so the final fit uses the linear-clamp
-  branch: gamma 0.5, smooth 0.03, motivity 2.2, sync-speed 3.65, sens-mult
-  2.0 — exact fixed-point log-RMSE 0.031 over 0.05–300 c/ms. Applied live
-  (MODE=4), verified sysfs raw values and expected sensitivity table.
+  fixed-point tanh/pow drift in C, so the fit uses the linear-clamp branch:
+  gamma 0.5, smooth 0.03, motivity 2.2, sync-speed 3.65, sens-mult 2.0 —
+  exact fixed-point log-RMSE 0.031 over 0.05–300 c/ms.
+- Final follow-up: user clarified they normally disable mouse acceleration
+  on Windows and want "linear" feel in the new mode. Also fitted a mode-4
+  approximation to the saved Linear daily curve (gamma 0.5, smooth 0.03,
+  motivity 2.013, sync-speed 3.094, sens-mult 1.367; log-RMSE 0.048), then
+  switched the live profile to a flat 1:1 gain configuration (gamma 0.5,
+  smooth 0.03, motivity 1.01, sync-speed 16384, sens-mult 1.616). Exact
+  fixed-point effective sensitivity measured 1.0001 across 0.005–1000
+  counts/ms, matching Windows acceleration-off. All alternatives documented
+  in [03](03-modes-and-configuration.md).

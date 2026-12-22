@@ -188,10 +188,12 @@ sudo tee $P/MODE               <<< 4             # synchronous_gain
 sudo tee $P/MODE               <<< 0             # linear
 ```
 
-Current evaluation profile is fitted to Raw Accel's Windows EPP velocity
-points: `maccel set all synchronous-gain 0.5 0.03 2.2 3.65`, then
-`maccel set param sens-mult 2.0` at 1600 DPI. Exact fixed-point log-RMSE is
-0.031 over 0.05–300 counts/ms (see `docs/03-modes-and-configuration.md`).
+Current evaluation profile is flat 1:1 matching Windows acceleration-off:
+`maccel set all synchronous-gain 0.5 0.03 1.01 16384`, then
+`maccel set param sens-mult 1.616` at 1600 DPI. Exact fixed-point effective
+sensitivity is 1.0001 from 0.005–1000 counts/ms. Fits to Raw Accel Windows
+EPP (log-RMSE 0.031) and to the saved Linear daily curve (log-RMSE 0.048)
+are recorded in `docs/03-modes-and-configuration.md`.
 
 ## Build, install, uninstall
 

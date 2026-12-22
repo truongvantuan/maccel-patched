@@ -8,10 +8,11 @@ done alongside it on the same machine (HP EliteDesk 405 G6).
 - Upstream: <https://github.com/Gnarus-G/maccel> (maccel 0.6.0 base)
 - Driver module version: `0.6.0-fedora` (DKMS package `0.6.0.1`)
 - Saved daily mouse profile: **Linear** (Windows-EPP matched), Logitech G305
-  at 1600 DPI. Since 2026-12-22 the live profile is switched to
-  **Synchronous Gain (mode 4)** tuned to the Raw Accel Windows EPP velocity
-  curve (`0.5 / 0.03 / 2.2 / 3.65`, sens-mult 2.0); rollback is one script
-  away (`~/maccel-backups/20261222-101331-linear-pre-gain/restore.sh`).
+  at 1600 DPI. Since 2026-12-22 the live profile is **Synchronous Gain
+  (mode 4)** configured as a flat 1:1 response matching Windows with
+  Enhance Pointer Precision disabled (`0.5 / 0.03 / 1.01 / 16384`,
+  sens-mult 1.616); rollback is one script away
+  (`~/maccel-backups/20261222-101331-linear-pre-gain/restore.sh`).
 
 ## Documents in this folder
 
@@ -54,10 +55,13 @@ pointer is a real risk.
 - Driver tests: **60/60 pass** (64-bit full suite; gain suite also green at
   `FIXEDPT_BITS=32`). Existing mode 0–3 snapshot outputs unchanged by the
   mode-4 integration; optimized gain lookup keeps the Raw Accel references.
-- Live mouse: switched to Windows-EPP-fitted Synchronous Gain
-  (0.5 / 0.03 / 2.2 / 3.65, sens-mult 2.0, 1600 DPI) for evaluation on
-  2026-12-22; exact fixed-point log-RMSE 0.031 vs Raw Accel EPP points.
-  Full Linear rollback snapshot verified restore-then-reapply (sysfs diff
+- Live mouse: switched to flat 1:1 Synchronous Gain
+  (0.5 / 0.03 / 1.01 / 16384, sens-mult 1.616, 1600 DPI) because Windows is
+  normally used with acceleration disabled; exact fixed-point effective
+  sensitivity measured 1.0001 across 0.005–1000 c/ms. The earlier
+  Windows-EPP-fitted gain profile (0.5/0.03/2.2/3.65, sens 2.0, RMSE 0.031)
+  and saved Linear-profile match remain documented as alternatives. Full
+  Linear rollback snapshot verified restore-then-reapply (sysfs diff
   identical).
 - Latest review (2026-12-22): gain fitted against Raw Accel's Windows EPP
   velocity points; prepared-config hot path reads directly under
@@ -95,4 +99,4 @@ pointer is a real risk.
 | Per-report cost (Gain) | Prepared LUT ~169–255 ns (old ~244–356 ns); kernel path no longer copies 824-byte prepared union |
 | Panic risk | Saturating division + dt guards; 200k-report stress bounded, no oops |
 | New mode (Synchronous Gain) | Integrated, live-verified (probe avg matched prediction), extreme-value tested, optimized and live-configured Windows-fitted on 2026-12-22 |
-| Mouse feel | Daily Linear matched simplified Windows EPP (0.57× low → ~2.2× plateau); live gain fit matches Raw Accel Windows EPP points at log-RMSE 0.031 (0.568 low → ~2.58 high at 1600 DPI) |
+| Mouse feel | Live gain mode is flat 1:1 matching Windows acceleration-off (effective 1.0001 from 0.005–1000 c/ms); Windows-EPP gain fit (log-RMSE 0.031) and Linear-profile match (RMSE 0.048) documented as one-command alternatives |
