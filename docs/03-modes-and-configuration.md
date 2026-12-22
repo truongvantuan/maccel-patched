@@ -1,0 +1,122 @@
+# Modes and configuration
+
+All modes share: DPI normalization (`×1000/input-dpi` applied to movement
+and speed), `sens-mult` (global), `yx-ratio`, optional angle rotation, and
+the sanitization bounds in [02](02-architecture-and-driver.md). Switching
+mode never touches other modes' parameters.
+
+| MODE | Name | CLI (0.7.0) | Character |
+| --- | --- | --- | --- |
+| 0 | `linear` | `linear` | Sensitivity ramps linearly with speed, hard cap — **daily profile** |
+| 1 | `natural` | `natural` | Exponential-decay approach to a limit |
+| 2 | `synchronous` | `synchronous` | S-curve in log-speed around `SYNC_SPEED` |
+| 3 | `no_accel` | `no-accel` | 1× (plus sens-mult/DPI only) |
+| 4 | `synchronous_gain` | `synchronous-gain` | Integrated S-curve (Raw Accel parity), LUT — alternative |
+
+## Mode 0 — Linear (daily)
+
+```text
+sens(v) = 1 + min(accel · (v-offset)² / v, cap-1)      v > offset
+        = 1                                            v ≤ offset
+```
+Fresh preparations with `offset == 0` use the fast path `accel·v`.
+Params: `ACCEL`, `OFFSET`, `OUTPUT_CAP` (+0 = uncapped semantics upstream).
+
+**Daily profile (live, saved):** accel 0.15, offset 0, cap 3.9,
+sens-mult 0.65, input-dpi 1600 (G305), yx-ratio 1.0.
+Effective range at 1600 DPI: 0.41× low → 1.58× high.
+
+### Windows-EPP fitting (how the daily sens-mult was derived)
+
+Windows 11 EPP at pointer speed 10/20 ≈ 0.57× at low speed rising to a
+~2.2× plateau. Because maccel scales movement by `1000/1600 = 0.625`,
+matching Windows needs `sens-mult = 0.57/0.625 ≈ 0.91` for a true Windows
+feel; the user's tuned daily value is 0.65 (slightly slower/heavier than
+stock Windows at pointer speed 10, their preference). Measured check:
+`dx 40` in → 20.4 out at sens-mult 0.6.
+
+```bash
+maccel set mode linear
+maccel set all linear 0.15 0.0 3.9
+maccel set param sens-mult 0.91   # exact Windows-equivalent at 1600 DPI
+maccel set param input-dpi 1600
+maccel set param yx-ratio 1.0
+```
+
+GNOME must stay `accel-profile flat`, speed 0.0 (see fedora/README).
+
+## Mode 4 — Synchronous Gain
+
+The S-curve is interpreted as the **slope of output velocity** and
+integrated (Raw Accel's Synchronous Gain):
+
+```text
+g(v)   = synchronous S-curve (bounded [1/motivity, motivity], centred at sync_speed)
+v_out  = ∫ g(u) du        (tabulated: 97 log-spaced points, 0.125–512 c/ms)
+sens(v)= v_out / v        (running average of g — rises slowly, no hard plateau)
+```
+
+Params: `SYNC_GAIN_GAMMA`, `SYNC_GAIN_SMOOTH`, `SYNC_GAIN_MOTIVITY`,
+`SYNC_GAIN_SPEED` (defaults 1.0 / 0.5 / 1.5 / 5.0). The LUT is rebuilt only
+when a gain parameter (or any parameter, via re-prepare) is written — tens
+of µs — never per report. Lookup is one bit-scan octave + shift-based
+interpolation + one divide; speeds below 2⁻³ c/ms return a precomputed
+constant, and speeds above 2⁹ c/ms use an overflow-safe linear extrapolation.
+Sanitization caps `SYNC_GAIN_SPEED`/`SYNC_SPEED` at 16384 counts/ms.
+
+**Configuring (CLI 0.7.0 installed at `/usr/bin/maccel`):**
+
+```bash
+maccel set all synchronous-gain <GAMMA> <SMOOTH> <MOTIVITY> <SYNC_SPEED>
+maccel set param sync-gain-gamma 1.0        # or one at a time:
+maccel set param sync-gain-smooth 0.5
+maccel set param sync-gain-motivity 1.5
+maccel set param sync-gain-speed 5.0
+maccel set mode synchronous-gain            # ← separate step! set all ≠ activate
+maccel get mode / get all synchronous-gain
+maccel set mode linear                      # back to daily
+```
+
+Important: `set all synchronous-gain …` only writes that curve's
+parameters. The mode switch (`set mode synchronous-gain`) is a separate
+command — omitting it leaves the previous mode active (this bit once during
+testing; `maccel get mode` always shows what's really running).
+
+**Windows-fitted gain tuning (now active for evaluation, 2026-12-22):**
+gamma 0.7, smooth 0.7, motivity 2.1, sync-speed 3, sens-mult 1.91 —
+numerically fitted to the same Windows target (log-RMSE 0.059 over
+0.1–150 counts/ms); live probe matched prediction (31.4 vs 31.9 avg).
+Gain mode at defaults feels slow because its low-speed factor is
+1/motivity (~0.67×) compounded through sens-mult and the 0.625 DPI factor;
+raise `sens-mult` to compensate. After the 2026-12-22 review the live
+profile was switched from the saved daily Linear profile to this fitted
+gain profile for a real-use experiment; the Linear snapshot is at
+`~/maccel-backups/20261222-101331-linear-pre-gain/` (see
+[08](08-rollback-and-troubleshooting.md)) and restores in one command.
+To match the old Linear low-speed feel instead of full Windows speed, scale
+`sens-mult` down to ≈1.36 (1.91 × 0.65/0.91).
+
+**Sysfs-only path** (only needed with the old upstream 0.6.0 CLI; the
+`fedora/install.sh --with-cli` default now installs the gain-capable 0.7.0
+CLI): raw fixed-point (`2^32` = 1.0) or decimal writes to
+`/sys/module/maccel/parameters/{SYNC_GAIN_*,MODE}` — see root README.
+
+## Common parameters
+
+| CLI name | Sysfs | Meaning |
+| --- | --- | --- |
+| `sens-mult` | `SENS_MULT` | Global multiplier after the curve (main speed knob) |
+| `yx-ratio` | `YX_RATIO` | Y-axis extra factor |
+| `input-dpi` | `INPUT_DPI` | Mouse DPI; must match hardware (1000/dpi scaling) |
+| `angle-rotation` | `ANGLE_ROTATION` | Rotation in degrees |
+
+```bash
+maccel set all common <SENS_MULT> <YX_RATIO> <INPUT_DPI> <ANGLE_ROTATION>
+maccel get all common
+```
+
+## Persistence warning
+
+Every CLI `set` (including `set mode`) persists via reset scripts in
+`/var/opt/maccel/resets/` and is replayed at boot. Switching modes therefore
+survives reboots until switched back — intended behavior, same as upstream.

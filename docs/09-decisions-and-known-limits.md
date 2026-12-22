@@ -1,0 +1,83 @@
+# Decisions, rejected options, and known limits
+
+## Key decisions
+
+| Decision | Choice | Rationale |
+| --- | --- | --- |
+| Base | Upstream `main` + local patches (not the 0.6.0 tag) | `main` already contains the panic fix (#1) and rotation gate (#9); local work covers the rest |
+| Param layer | Typed fixed-point params, parse-on-write | Removes per-report parsing **and** enables `-EINVAL` on garbage; sysfs ABI preserved so the CLI is untouched |
+| Invalid values | Clamp, don't reject (except unparseable strings/mode>4) | A half-written `set all` must never freeze the pointer mid-sequence |
+| Prepared config publication | Seqlock (existing) for all modes incl. gain LUT | One mechanism, no new locking; LUT built before lock taken |
+| Mode 4 ordinal | Appended as 4; 0–3 untouched | Matches PR #119's numbering, preserves saved profiles/reset scripts |
+| Mode 4 integration style | Port math, not merge PR | PR conflicts, assumes old charp params, untested install path; local port is clamped, seqlocked, live-verified |
+| CLI for mode 4 | PR-built 0.7.0 binary installed, and `fedora/install.sh --with-cli` now builds it by default; 0.6.0 backed up | Only CLI that can drive mode 4; sysfs names match this driver; `MACCEL_CLI_REF=main` remains an escape hatch |
+| Daily mouse profile | Saved Linear, sens-mult 0.65 (user-tuned); live switched to fitted Synchronous Gain on 2026-12-22 for experiment | User requested trying gain; Linear restored in one command from fresh backup `20261222-101331-linear-pre-gain` |
+| Prepared-config hot path | Read published config directly under seqlock with retry; const pointers | Avoids copying 824-byte union (gain LUT) per report; retry restores input/carry only if a sysfs write overlaps |
+| Gain LUT hot path | Bit-scan octave, shift index, cached low-speed value, slope+intercept high-speed branch | Removes loop and divide, avoids 32-bit intermediate overflow, keeps Raw Accel reference values within tolerance |
+| Sync-speed bounds | Capped at 16384 counts/ms | Keeps fixed-point ln/table safe in 64- and 32-bit builds; far above any mouse report rate |
+| Kernel default | koon kernel, official Fedora kernel as GRUB fallback | BORE + tuning; fallback retained for stability |
+| Scheduler | **BORE daily**, scx_lavd installed-but-disabled | Fewest moving parts for stability; LAVD one command away |
+| CPU idle | No C-state pinning | Avoids idle heat on a desktop that idles a lot |
+| THP | `madvise` (unchanged) | `always` rejected — latency/throughput regressions on dev workloads |
+| Security tweaks | None weakened | No `mitigations=off`, no SELinux/firewall changes — ever |
+
+## Rejected / deferred options
+
+- **Upstream PR #119 as-is:** conflicting, based on the old string-param
+  layer without clamping, never install-tested. Ported instead (see
+  [07](07-upstream-pr-triage.md)).
+- **Mode 4 ordinal collisions (#113 classic acceleration):** not integrated;
+  would collide with gain's id 4 and offers no benefit over Linear.
+- **`scx_lavd` extras** (`--autopilot`, `--balanced`, `--powersave`,
+  `--per-cpu-dsq`, `--enable-cpu-bw`, `--partial`): core-compaction/dynamic
+  modes add latency variability; experimental flags not worth it on a
+  homogeneous 16-thread desktop.
+- **Random LAVD slice/preempt tuning:** defaults kept; no evidence-based
+  need.
+- **TLP / auto-cpufreq alongside tuned:** conflicting frequency owners.
+- **`localsearch` mask, `btop`/`restic` installs, VA-API setup, btrfs scrub
+  timer:** suggested, not applied (observed harmless / user choice).
+
+## Known limits
+
+- **CLI split:** upstream `main`'s 0.6.0 CLI/TUI cannot select mode 4;
+  `fedora/install.sh --with-cli` now builds the PR #119 0.7.0 branch by
+  default (with `MACCEL_CLI_REF=main` to opt out). Until upstream releases
+  the gain CLI, a manually installed 0.6.0 CLI needs sysfs for mode 4.
+- **DPI coupling:** `input-dpi` must equal the mouse's real DPI; changing
+  DPI in G HUB/Solaar shifts speed *and* curve (maccel multiplies by
+  `1000/dpi`).
+- **Kernel-level curve:** raw-evdev games see the acceleration (upstream
+  behavior, by design).
+- **Secure Boot:** the module is unsigned; with enforcement on it requires
+  MOK signing (`fedora/sign-module.sh`). This machine has it off.
+- **TUI holds `/dev/maccel`:** close the TUI before module reload.
+- **7.3.8 official kernel:** headers no longer available in repos, so DKMS
+  cannot rebuild the module for it until headers return (koon kernels —
+  including the default — are covered).
+- **32-bit snapshots:** upstream snapshot files are Q32.32-generated; the
+  32-bit build is supported for the gain/stability suites (green at
+  2026-12-22, including overflow-safe high-speed gain extrapolation) but the
+  snapshot suites are 64-bit-only by construction (pre-existing).
+- **Desktop noise:** several benign boot warnings (HP ACPI/WMI, r8169
+  ASPM, irqbalance MSI-X denials, PipeWire RAOP) are firmware/kernel-managed
+  and documented as such in [05](05-system-optimization.md) — not driver
+  defects.
+
+## Future work (candidates, in rough priority order)
+
+1. Rebuild/install the optimized module with `sudo ./fedora/install.sh`
+   (the 2026-12-22 review build was compiled clean here, but this session
+   had no passwordless sudo to replace the running module; live gain profile
+   was set through the already-installed 0.6.0-fedora module, whose curve
+   math matches the optimized build) and rebuild for the other installed
+   koon kernels with headers.
+2. Rebuild for the official kernel when its headers return; retire kernels
+   that will never be booted again.
+3. Upstream the local sanitization + LUT-under-seqlock design (or track
+   PR #119/#127 merges) so a future upstream release can replace the local
+   tree cleanly; regenerate `patches/00-local-changes.patch` per release.
+4. Automated btrfs scrub timer; `restic` backup of home + `~/Github`.
+5. `localsearch` exclusions for build trees if I/O noise ever appears.
+6. Revisit `scx_lavd` only if a measured interaction-lag problem appears
+   under heavy builds/containers.

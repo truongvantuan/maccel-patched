@@ -1,0 +1,218 @@
+# Project history
+
+## Origin and goals
+
+The starting point was upstream maccel 0.6.0: a kernel input-handler mouse
+acceleration driver with a Rust CLI/TUI. The author's machine (HP EliteDesk
+405 G6, Ryzen 7 4750G, 32 GB RAM, 512 GB NVMe, Radeon Vega, Logitech G305)
+runs Fedora 45 / GNOME as a daily development desktop, and the goal was
+Windows-like mouse feel with maximum stability and responsiveness:
+
+- fix known upstream 0.6.0 bugs before they could bite (one was a real
+  divide-by-zero kernel panic class),
+- make multi-mouse behavior correct,
+- remove per-report string parsing from the interrupt-adjacent hot path,
+- validate every parameter so garbage input can never freeze or invert the
+  pointer,
+- package with DKMS so the module survives kernel updates,
+- fit the curve to Windows 11 EPP feel,
+- review desktop-level tuning (scheduler, governor, network, power) on the
+  same machine without sacrificing stability,
+- evaluate the upstream PR backlog and integrate only what is safe and
+  useful.
+
+## Commit chronology (this repository)
+
+| Date | Commit | Summary |
+| --- | --- | --- |
+| 2026-12-10 | `401cb08` | maccel 0.6.0 + per-device state, hardened hot path, validated params — the foundation: per-device `maccel_runtime`, saturating division, timing guards, typed parameters, sanitization, uinput isolation test, stress test |
+| 2026-12-14 | `823de2c` | Add Fedora DKMS installer, Secure Boot signing helper, docs — `fedora/install.sh`, `fedora/sign-module.sh`, Fedora notes |
+| 2026-12-14 | `aa5b5a4` | Integrate upstream PR #127: prepared acceleration configuration — constants computed on parameter write, seqlock publication, cold rotation injection |
+| 2026-12-16 | `0916d81` | Optimize Linear hot path and Fedora desktop tuning — Linear `offset==0` fast path (`accel*speed`, no divide), DKMS `-O3 -march=native`, module version `0.6.0-fedora`, docs |
+| 2026-12-21 | `bde71c0` | Add Synchronous Gain as alternative mode 4 — port of upstream PR #119 adapted to the prepared configuration (see 03 and 07) |
+| 2026-12-22 | `6a6b43d` | Review Synchronous Gain integration: extreme-value tests, Fedora CLI note, regenerated patch — no driver behavior change |
+| 2026-12-22 | `39ccfdf` | Optimize Synchronous Gain hot path + prepared-config publication (no 824-byte per-report copy), cap sync speed, Fedora `--with-cli` default to mode-4 CLI, signing docs fix — see Phase 8 |
+
+## Session-by-session summary
+
+### Phase 1 — Audit and hardening (foundation)
+
+- Reviewed stock 0.6.0 and catalogued nine problems: zero-divisor panic in
+  `div128_s64_s64`, a single shared `last_time` timestamp (speed measured
+  against the wrong mouse), shared fractional carry across devices/CPUs,
+  stale axis pointers after zero frames (stack corruption risk),
+  `SYN_DROPPED` ignored, `EV_REL`-only device matching, per-report `atofp()`
+  string parsing, no curve range checks, and ungated rotation injection
+  (details in [02-architecture-and-driver.md](02-architecture-and-driver.md)).
+- Built the patched driver on upstream `main` (which already contained the
+  upstream panic and rotation fixes) with local hardening on top.
+- Wrote `tests/uinput_isolation.c`: two virtual mice (solo vs interleaved),
+  button passthrough, and a 200k-report stress test. Stock 0.6.0 showed the
+  shared-timestamp bug (mean 47.65 solo vs 56.40 interleaved, output jumping
+  to the clamp on identical movement); the patched build was bit-identical
+  (20.40 / 20.40).
+- Added `driver/tests/stability.test.c` covering zero/negative interval,
+  DPI 0, cap < 1, negative accel, zero sens, huge input, bounded output.
+- Parameter layer moved to `module_param_cb` parse-on-write with `-EINVAL`
+  on garbage; sysfs ABI unchanged (raw fixed point, decimals also accepted).
+
+### Phase 2 — Fedora install path
+
+- Added `fedora/install.sh`: installs DKMS + `kernel-devel` for the running
+  kernel, copies driver sources to `/usr/src/maccel-0.6.0.1`, builds/installs
+  via DKMS, installs udev rules (sysfs ownership + reset-script replay),
+  sysusers group, and `modules-load.d` so the module loads at boot.
+- `--with-cli` builds the upstream CLI/TUI from source with cargo (the Arch
+  binary is glibc-incompatible with Fedora).
+- Added `fedora/sign-module.sh` for Secure Boot MOK signing.
+
+### Phase 3 — Prepared configuration (upstream PR #127)
+
+- Integrated upstream PR #127 ("cache driver acceleration configuration"):
+  DPI factor, rotation sin/cos, and all curve constants are derived once
+  when a parameter is written and published under a seqlock, so a report can
+  never observe a half-applied `maccel set all`.
+- Userspace bench (same headers): Linear prepared ≈166 ns/report vs ~260 ns
+  total for 0.6.0 (≈36% less); string parsing eliminated from the hot path.
+
+### Phase 4 — Fedora desktop optimization (same machine, parallel work)
+
+Full detail in [05-system-optimization.md](05-system-optimization.md).
+Highlights:
+
+- Custom tuned profile `desktop-performance` (performance governor/EPP,
+  boost on, low dirty thresholds, 128 KiB NVMe readahead, swappiness 10,
+  `page-cluster=0`), mapped from PPD `performance`.
+- Sysctl: `max_map_count`, inotify watches, `fq`+BBR, `nmi_watchdog=0`
+  (also in kernel cmdline), `nmi_watchdog` watchdog kept at 1/10s.
+- Wi-Fi power-save off; USB receiver `power/control=on`.
+- `scx_lavd --performance` was installed and run, then the stability-first
+  decision was taken: **BORE** (in-kernel, part of the koon kernel) became
+  the daily scheduler and the scx unit was disabled; LAVD remains one
+  command away (`systemctl enable --now scx-lavd`).
+- Removed guest-only/wrong-arch packages and `polkit-pkla-compat` (source
+  of recurring login errors); `anaconda-live` removed with `--noautoremove`
+  to preserve Cockpit/Zenity deps.
+- Full dev toolchain installed and build-verified (GCC 16, Clang 23, Rust,
+  Node, Java, Vala/GTK4 stack, Valgrind, perf, …); git identity + Ed25519
+  SSH key configured (push by SSH pending the key being added to GitHub;
+  HTTPS/gh worked meanwhile).
+- Persistent module version named `0.6.0-fedora`; DKMS flags
+  `-O3 -march=native` (resolves to `znver2` on this Zen 2 CPU).
+- Post-reboot verification confirmed all persistent settings survived;
+  benign firmware/desktop log noise documented.
+
+### Phase 5 — Synchronous Gain: analysis, integration, live test
+
+- Analyzed upstream PR #119 ("Add Synchronous Gain acceleration mode"):
+  open, conflicting, unmerged; its own checklist left "exercise the
+  installed module and mouse flow on a test machine" unchecked.
+- Build/install audit: GitHub Actions `Tests` passed on the first three of
+  four feature commits (`make test` + `cargo test --all` only — CI never
+  compiles the kernel module); the final head commit `cedcd08` was never
+  CI-tested. Reproduced locally in a sandbox clone: `make test`,
+  `make build` (kernel module), `cargo test --all`, and `make build_cli`
+  all pass at head. **Install: never completed** — no DKMS/modprobe/mouse
+  evidence in the PR, no release (latest upstream release still v0.6.0).
+  Conclusion recorded, then the mode was ported properly (next bullet).
+- **Migrated PR #119 into this tree as alternative mode 4 without breaking
+  modes 0–3** (commit `bde71c0`): the 97-point log-spaced LUT math was kept,
+  but the table now lives in the prepared configuration (built on parameter
+  write, published by the existing seqlock) instead of the PR's private
+  rwlock/mutex + userspace thread-local cache. New typed parameters
+  `SYNC_GAIN_*`, clamped exactly like legacy Synchronous. Mode ordinals
+  0–3 preserved and guarded by a test; snapshot outputs unchanged.
+- Bench: synchronous gain prepared = 185 ns/report (Linear prepared ≈168 ns
+  in the same run).
+- Installed via `fedora/install.sh`; DKMS for running + koon kernels.
+  Before/after sysfs diff: daily Linear profile byte-identical, new gain
+  params at defaults; reset scripts untouched.
+- Live uinput probe through the real input handler: Linear averaged
+  75.7/report (≈78 predicted at cap), gain defaults averaged 24.9 (≈25
+  predicted) — mode 4 genuinely drives the mouse. `MODE=5` correctly
+  rejected.
+- Installed the PR-built 0.7.0 CLI (mode `synchronous-gain`, `set all
+  synchronous-gain`, `sync-gain-*` params) with the 0.6.0 binary backed up;
+  verified a full CLI round-trip (set param → sysfs → get; set mode →
+  MODE=4 → back to linear), then reverted demo changes (reset scripts
+  md5-identical).
+- Saved a complete rollback snapshot
+  (`~/maccel-backups/20261221-185821-linear-daily/`: raw sysfs dump, CLI
+  reads, reset scripts, generated `restore.sh` + `cli-rollback.txt`) and
+  test-ran `restore.sh` (sysfs identical afterwards).
+- User tested gain mode: initially slow (expected — gain curve starts at
+  1/motivity and the old sens-mult 0.65 compounded it). Raised sens-mult to
+  1.3, then fitted the gain curve numerically to the Windows EPP target
+  (gamma 0.7, smooth 0.7, motivity 2.1, sync-speed 3, sens-mult 1.91; log-RMSE
+  0.059 vs target over speeds 0.1–150 counts/ms). Live probe: 31.4 avg vs
+  31.9 predicted.
+- Reverted to daily Linear with the snapshot; verified sysfs identical,
+  gain reset scripts removed, original reset-script md5s intact.
+- (2026-12-22 follow-up: switched the live profile back to the fitted gain
+  curve for a longer experiment after taking a fresh Linear snapshot
+  `20261222-101331-linear-pre-gain`; restore-then-reapply verified.)
+
+### Phase 6 — Review of the new mode (2026-12-22)
+
+- Warning-free kernel build on the koon kernel; gain suite green at both
+  `FIXEDPT_BITS=64` and `=32`.
+- Measured LUT prepare cost: 42 µs per parameter write (negligible; built
+  before the seqlock is taken, so readers never wait).
+- Re-benched: gain prepared 184 ns/report (0.018% of one core @1 kHz —
+  cheaper than legacy Synchronous at 340 ns; no hot-path optimization
+  warranted). LUT envelope 0.125–512 counts/ms covers the G305's real
+  range at 1600 DPI (≈400 max).
+- Added extreme-parameter tests (motivity 1.01/16, gamma 0/8, smooth 0/1,
+  sync-speed 0.01/100000, speeds 0→100000; in Phase 8 the test inputs were
+  lowered to the 16384 c/ms cap so they are valid at 32-bit too):
+  sensitivity stays positive and within `[1/motivity, motivity]`. (First run of the new tests exposed two
+  bugs in the *assertions* — a raw fixed-point multiply instead of
+  `fpt_mul`, and a wrong past-table expectation — diagnosed with values and
+  fixed; driver code was correct throughout.)
+- Documented in `fedora/README.md` that `--with-cli` builds upstream's
+  0.6.0 CLI which cannot select mode 4, with exact PR-branch CLI build
+  commands. Corrected test count to 60; regenerated
+  `patches/00-local-changes.patch`.
+
+### Phase 7 — This documentation (2026-12-22)
+
+- Wrote this `docs/` set summarizing all of the above: history, architecture,
+  modes/configuration, Fedora deployment, system optimization, testing,
+  upstream PR triage, rollback/troubleshooting, and decisions/limits.
+
+### Phase 8 — Review, optimize, and Fedora device tuning (2026-12-22)
+
+- Reviewed the mode-4 hot path and found the LUT had made
+  `struct prepared_accel_args` 824 bytes while `collect_args()` still copied
+  the whole struct by value per report (plus more by-value copies through
+  `f_accelerate_prepared`/`prepared_sensitivity`). Changed the kernel path to
+  read the published struct directly under the seqlock with retry
+  (`f_accelerate_cached`), restoring input/carry only if a sysfs write
+  overlaps; curve functions now take const pointers. Linear reports no longer
+  touch the LUT's cache lines, and stack/traffic per report drops sharply.
+- Optimized Synchronous Gain: hoisted activation constants (logs, divides,
+  reciprocals) out of the 194 trapezoid samples per LUT build; replaced the
+  up-to-11-iteration octave scan with one bit scan; replaced the interpolation
+  index divide with exact power-of-two shifts; cached the below-first-point
+  sensitivity; added slope + intercept/speed extrapolation above the table
+  top, which also fixes a 32-bit intermediate overflow found by the expanded
+  32-bit test at 16384 c/ms (needs a `> table top` branch; Raw Accel reference
+  values preserved within tolerance).
+- Added sanitization cap `SYNC_GAIN_SPEED`/`SYNC_SPEED` ≤ 16384 (keeps
+  64/32-bit fixed point safe and matches the speed cap); test assertions added
+  (still 60 tests).
+- Fedora: `--with-cli` now builds upstream PR #119's 0.7.0 gain-capable CLI
+  by default (`MACCEL_CLI_REF=main` overrides), only requests
+  `kernel-devel-<running>` when the build symlink is missing, and fails
+  clearly if the running module cannot be unloaded instead of keeping a stale
+  module. Fixed `mok.pub` → `mok.der` mismatch in signing docs.
+- Test/bench evidence: `make -C driver test` 60/60 at 64-bit; gain suite 8/8
+  at 32-bit; kernel compile clean with `-O3 -march=native`; paired benches
+  gain prepared ~244 → ~169 ns best run (threshold ranges in 06); LUT prepare
+  ~56 → ~50 µs pinned.
+- Live experiment: took fresh Linear snapshot and switched the live module
+  to fitted gain (0.7/0.7/2.1/3.0, sens-mult 1.91, DPI 1600, MODE=4).
+  Restored the snapshot, verified sysfs diff identical, re-applied gain, and
+  verified CLI reads/sysfs values and reset scripts. Installing the optimized
+  module needs a user-run `sudo ./fedora/install.sh` because this session's
+  sudo required a password.
