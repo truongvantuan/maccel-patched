@@ -229,7 +229,7 @@ On Fedora, see `fedora/README.md` for the uninstall block.
 | Path | Contents |
 | --- | --- |
 | `driver/` | patched kernel module sources (upstream `main` + local changes) |
-| `driver/tests/` | upstream test suite + `stability.test.c` + `synchronous_gain.test.c` (58 tests total) |
+| `driver/tests/` | upstream test suite + `stability.test.c` + `synchronous_gain.test.c` (60 tests total) |
 | `patches/00-local-changes.patch` | diff against upstream `main` |
 | `tests/uinput_isolation.c` | end-to-end two-mouse test (solo / interleaved / stress / buttons) |
 | `tests/bench.c` | per-report cost benchmark |

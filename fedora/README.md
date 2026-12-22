@@ -17,6 +17,21 @@ cd ~/maccel-cachy
 Arch binary shipped in the local `.pkg.tar.zst` is glibc-linked against Arch's
 newer glibc and will not run on Fedora; build it there instead.
 
+Note: that builds upstream `main`'s CLI (0.6.0), which cannot select the
+driver's mode 4 (Synchronous Gain). To configure gain mode through the CLI,
+build the CLI from upstream PR #119's branch instead (driver sysfs names and
+mode ordinal 4 match this driver):
+
+```bash
+git clone --depth 1 --branch feat/78-synchronous-gain \
+  https://github.com/Gnarus-G/maccel /tmp/maccel-pr119
+( cd /tmp/maccel-pr119 && cargo build --release --bin maccel )
+sudo install -m755 /tmp/maccel-pr119/target/release/maccel /usr/bin/maccel
+```
+
+Without it, gain mode is configurable through sysfs only (see the main
+README's Synchronous Gain section).
+
 The script installs:
 
 | Path | Purpose |

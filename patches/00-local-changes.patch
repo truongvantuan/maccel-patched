@@ -1,5 +1,5 @@
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel/linear.h ./driver/accel/linear.h
---- /tmp/opencode/maccel-up/driver/accel/linear.h	2026-12-21 18:49:54.367072382 +0700
+--- /tmp/opencode/maccel-up/driver/accel/linear.h	2026-12-22 09:43:51.769250047 +0700
 +++ ./driver/accel/linear.h	2026-12-15 12:32:45.432099624 +0700
 @@ -11,6 +11,38 @@
    fpt output_cap;
@@ -92,7 +92,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  }
  #endif // !__ACCEL_LINEAR_H_
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel/mode.h ./driver/accel/mode.h
---- /tmp/opencode/maccel-up/driver/accel/mode.h	2026-12-21 18:49:54.367186006 +0700
+--- /tmp/opencode/maccel-up/driver/accel/mode.h	2026-12-22 09:43:51.769351368 +0700
 +++ ./driver/accel/mode.h	2026-12-21 18:49:02.846278751 +0700
 @@ -1,6 +1,12 @@
  #ifndef __ACCEL_MODE_H
@@ -109,7 +109,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
  #endif // !__ACCEL_MODE_H
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel/natural.h ./driver/accel/natural.h
---- /tmp/opencode/maccel-up/driver/accel/natural.h	2026-12-21 18:49:54.367186006 +0700
+--- /tmp/opencode/maccel-up/driver/accel/natural.h	2026-12-22 09:43:51.769351368 +0700
 +++ ./driver/accel/natural.h	2026-12-14 14:05:02.702211456 +0700
 @@ -9,40 +9,62 @@
    fpt limit;
@@ -394,7 +394,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +
 +#endif
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel/synchronous.h ./driver/accel/synchronous.h
---- /tmp/opencode/maccel-up/driver/accel/synchronous.h	2026-12-21 18:49:54.367186006 +0700
+--- /tmp/opencode/maccel-up/driver/accel/synchronous.h	2026-12-22 09:43:51.769351368 +0700
 +++ ./driver/accel/synchronous.h	2026-12-14 14:05:02.702211456 +0700
 @@ -10,55 +10,83 @@
    fpt sync_speed;
@@ -508,7 +508,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +}
  #endif
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel.h ./driver/accel.h
---- /tmp/opencode/maccel-up/driver/accel.h	2026-12-21 18:49:54.367072382 +0700
+--- /tmp/opencode/maccel-up/driver/accel.h	2026-12-22 09:43:51.769250047 +0700
 +++ ./driver/accel.h	2026-12-21 18:49:11.429381847 +0700
 @@ -5,6 +5,7 @@
  #include "accel/mode.h"
@@ -888,7 +888,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
  #endif
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel_k.h ./driver/accel_k.h
---- /tmp/opencode/maccel-up/driver/accel_k.h	2026-12-21 18:49:54.367186006 +0700
+--- /tmp/opencode/maccel-up/driver/accel_k.h	2026-12-22 09:43:51.769351368 +0700
 +++ ./driver/accel_k.h	2026-12-21 18:49:13.437405967 +0700
 @@ -6,38 +6,106 @@
  #include "accel/mode.h"
@@ -1121,7 +1121,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
  #endif // !_ACCELK_H_
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/fixedptc.h ./driver/fixedptc.h
---- /tmp/opencode/maccel-up/driver/fixedptc.h	2026-12-21 18:49:54.367186006 +0700
+--- /tmp/opencode/maccel-up/driver/fixedptc.h	2026-12-22 09:43:51.769351368 +0700
 +++ ./driver/fixedptc.h	2026-12-14 14:05:02.702211456 +0700
 @@ -79,6 +79,7 @@
  #include <linux/stddef.h>
@@ -1168,7 +1168,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
    int sign = 0;
  
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/input_handler.h ./driver/input_handler.h
---- /tmp/opencode/maccel-up/driver/input_handler.h	2026-12-21 18:49:54.367186006 +0700
+--- /tmp/opencode/maccel-up/driver/input_handler.h	2026-12-22 09:43:51.769351368 +0700
 +++ ./driver/input_handler.h	2026-12-14 14:05:02.702211456 +0700
 @@ -2,6 +2,7 @@
  #include "linux/input.h"
@@ -1448,7 +1448,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  };
  
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/maccel.c ./driver/maccel.c
---- /tmp/opencode/maccel-up/driver/maccel.c	2026-12-21 18:49:54.367186006 +0700
+--- /tmp/opencode/maccel-up/driver/maccel.c	2026-12-22 09:43:51.769351368 +0700
 +++ ./driver/maccel.c	2026-12-14 14:21:56.452936192 +0700
 @@ -7,6 +7,8 @@
   */
@@ -1468,7 +1468,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  module_init(driver_initialization);
  module_exit(driver_exit);
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/Makefile ./driver/Makefile
---- /tmp/opencode/maccel-up/driver/Makefile	2026-12-21 18:49:54.367072382 +0700
+--- /tmp/opencode/maccel-up/driver/Makefile	2026-12-22 09:43:51.769250047 +0700
 +++ ./driver/Makefile	2026-12-14 14:05:02.701974378 +0700
 @@ -28,4 +28,4 @@
  
@@ -1477,7 +1477,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 -	DRIVER_CFLAGS="$(DRIVER_CFLAGS)" TEST_NAME=$(name) sh tests/run_tests.sh
 +	DRIVER_CFLAGS="$(DRIVER_CFLAGS)" TEST_NAME=$(name) bash tests/run_tests.sh
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/mouse_move.h ./driver/mouse_move.h
---- /tmp/opencode/maccel-up/driver/mouse_move.h	2026-12-21 18:49:54.367186006 +0700
+--- /tmp/opencode/maccel-up/driver/mouse_move.h	2026-12-22 09:43:51.769351368 +0700
 +++ ./driver/mouse_move.h	2026-12-14 14:05:02.702211456 +0700
 @@ -1,35 +1,28 @@
 +#ifndef _MOUSE_MOVE_H_
@@ -1608,7 +1608,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 -}
 +#endif // !_MOUSE_MOVE_H_
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/params.h ./driver/params.h
---- /tmp/opencode/maccel-up/driver/params.h	2026-12-21 18:49:54.367186006 +0700
+--- /tmp/opencode/maccel-up/driver/params.h	2026-12-22 09:43:51.769351368 +0700
 +++ ./driver/params.h	2026-12-21 18:49:13.431405895 +0700
 @@ -3,86 +3,203 @@
  
@@ -1887,7 +1887,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
  PARAM_FLAG(MODE, linear, "Desired type of acceleration.");
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/speed.h ./driver/speed.h
---- /tmp/opencode/maccel-up/driver/speed.h	2026-12-21 18:49:54.367186006 +0700
+--- /tmp/opencode/maccel-up/driver/speed.h	2026-12-22 09:43:51.769351368 +0700
 +++ ./driver/speed.h	2026-12-14 14:05:02.702211456 +0700
 @@ -11,6 +11,14 @@
   */
@@ -2163,8 +2163,8 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +}
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/tests/synchronous_gain.test.c ./driver/tests/synchronous_gain.test.c
 --- /tmp/opencode/maccel-up/driver/tests/synchronous_gain.test.c	1970-01-01 08:00:00.000000000 +0800
-+++ ./driver/tests/synchronous_gain.test.c	2026-12-21 18:49:19.655480655 +0700
-@@ -0,0 +1,154 @@
++++ ./driver/tests/synchronous_gain.test.c	2026-12-22 09:43:28.818958519 +0700
+@@ -0,0 +1,222 @@
 +#include "../accel.h"
 +#include "test_utils.h"
 +
@@ -2303,6 +2303,72 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  PASS();
 +}
 +
++TEST extreme_params_stay_bounded(void) {
++  /* Sanitized extremes must still yield a finite gain inside the curve's
++   * mathematical bounds [1/motivity, motivity] at every speed, including
++   * past the top of the lookup table. */
++  struct {
++    fpt gamma, smooth, motivity, sync_speed;
++    fpt motivity_cap;
++  } cases[] = {
++      /* gamma, smooth, motivity, sync_speed, sanitized motivity */
++      {fpt_rconst(8.0), 0, fpt_rconst(16.0), fpt_rconst(0.01),
++       fpt_rconst(16.0)},
++      {0, fpt_rconst(1.0), fpt_rconst(0.5), fpt_rconst(100000.0),
++       fpt_rconst(1.01)},
++      {fpt_rconst(8.0), fpt_rconst(1.0), fpt_rconst(1.01), fpt_rconst(0.01),
++       fpt_rconst(1.01)},
++  };
++  const fpt speeds[] = {0,          fpt_rconst(0.001), fpt_rconst(0.125),
++                        fpt_rconst(1), fpt_rconst(5),    fpt_rconst(32),
++                        fpt_rconst(512), fpt_rconst(1000), fpt_rconst(100000)};
++
++  for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
++    struct accel_args args = {
++        .sens_mult = FIXEDPT_ONE,
++        .yx_ratio = FIXEDPT_ONE,
++        .input_dpi = fpt_fromint(1000),
++        .tag = synchronous_gain,
++        .args =
++            (union __accel_args){
++                .synchronous_gain =
++                    {
++                        .gamma = cases[c].gamma,
++                        .smooth = cases[c].smooth,
++                        .motivity = cases[c].motivity,
++                        .sync_speed = cases[c].sync_speed,
++                    },
++            },
++    };
++    struct prepared_accel_args prepared = prepare_accel_args(args);
++
++    for (unsigned s = 0; s < sizeof(speeds) / sizeof(speeds[0]); s++) {
++      fpt sens = prepared_sensitivity(speeds[s], prepared).x;
++      ASSERT(sens > 0);
++      ASSERT(sens <= cases[c].motivity_cap);
++      ASSERT(fpt_mul(sens, cases[c].motivity_cap) >= fpt_rconst(0.5));
++    }
++  }
++  PASS();
++}
++
++TEST lookup_edge_speeds_safe(void) {
++  struct synchronous_gain_lut lut;
++  __synchronous_gain_lut_init(&lut, gain_test_args());
++
++  /* Zero and negative speeds take the clamped first-point branch. */
++  ASSERT_EQ(__synchronous_gain_lut_lookup(fpt_rconst(0.125), &lut),
++            __synchronous_gain_lut_lookup(0, &lut));
++  ASSERT_EQ(__synchronous_gain_lut_lookup(fpt_rconst(0.125), &lut),
++            __synchronous_gain_lut_lookup(fpt_rconst(-5), &lut));
++  /* Far past the table: extrapolation keeps the top segment's slope, so
++   * sensitivity settles at motivity (1.5 here) from below, never above. */
++  fpt huge = __synchronous_gain_lut_lookup(fpt_rconst(100000), &lut);
++  ASSERT(huge > 0);
++  ASSERT(huge <= fpt_add(fpt_rconst(1.5), fpt_rconst(0.001)));
++  PASS();
++}
++
 +SUITE(synchronous_gain_tests) {
 +  RUN_TEST(existing_mode_ordinals_preserved);
 +  RUN_TEST(matches_raw_accel_reference);
@@ -2310,6 +2376,8 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  RUN_TEST(prepared_path_matches_lut);
 +  RUN_TEST(is_a_separate_acceleration_mode);
 +  RUN_TEST(invalid_params_are_sanitized);
++  RUN_TEST(extreme_params_stay_bounded);
++  RUN_TEST(lookup_edge_speeds_safe);
 +}
 +
 +GREATEST_MAIN_DEFS();
