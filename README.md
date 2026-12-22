@@ -207,9 +207,11 @@ udev rule restore the saved profile.
 ./fedora/install.sh --with-cli
 ```
 
-Installs DKMS + kernel headers, builds the driver for the running kernel, and
-optionally builds the upstream CLI/TUI with cargo (the Arch binary is linked
-against a newer glibc and will not run on Fedora). Secure Boot signing:
+Installs DKMS + kernel headers (only requests `kernel-devel-<running>` when
+the build symlink is missing), builds the driver for the running kernel, and
+optionally builds the CLI/TUI from upstream PR #119's branch (0.7.0, mode-4
+capable; `MACCEL_CLI_REF=main` forces upstream 0.6.0). The Arch binary is
+linked against a newer glibc and will not run on Fedora. Secure Boot signing:
 `./fedora/sign-module.sh`. Details in `fedora/README.md`.
 
 `/usr/lib/modules-load.d/maccel.conf` makes the module load at boot: stock

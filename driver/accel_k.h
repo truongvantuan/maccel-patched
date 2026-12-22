@@ -133,16 +133,27 @@ static void refresh_cached_args(void) {
   write_sequnlock_irqrestore(&accel_args_lock, flags);
 }
 
-static struct prepared_accel_args collect_args(void) {
-  struct prepared_accel_args args;
+/*
+ * Run one report against the published configuration directly under the
+ * seqlock instead of copying the whole prepared union (the gain LUT makes it
+ * over 800 bytes) onto the stack for every report. A parameter write is rare;
+ * if one overlaps, undo the report's input/carry changes and retry so a
+ * report still never computes from a torn snapshot.
+ */
+static inline void f_accelerate_cached(int *x, int *y, fpt millisecond,
+                                       struct accel_carry *carry) {
+  const int x_in = *x;
+  const int y_in = *y;
+  const struct accel_carry carry_in = *carry;
   unsigned int sequence;
 
   do {
     sequence = read_seqbegin(&accel_args_lock);
-    args = cached_args;
+    *x = x_in;
+    *y = y_in;
+    *carry = carry_in;
+    f_accelerate_prepared(x, y, millisecond, &cached_args, carry);
   } while (read_seqretry(&accel_args_lock, sequence));
-
-  return args;
 }
 
 #if FIXEDPT_BITS == 64
@@ -185,7 +196,7 @@ static inline void accelerate_ctx(int *x, int *y,
 
   dbg("ktime interval -> %lluns -> %sms", delta_ns, fptoa(millisecond));
 
-  f_accelerate_prepared(x, y, millisecond, collect_args(), &rt->carry);
+  f_accelerate_cached(x, y, millisecond, &rt->carry);
 }
 
 static inline void accelerate(int *x, int *y) {

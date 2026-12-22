@@ -19,6 +19,7 @@
 #define SYNCHRONOUS_GAIN_LUT_START -3
 #define SYNCHRONOUS_GAIN_LUT_STOP 9
 #define SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE 8
+#define SYNCHRONOUS_GAIN_LUT_POINTS_SHIFT 3
 #define SYNCHRONOUS_GAIN_LUT_SIZE                                              \
   ((SYNCHRONOUS_GAIN_LUT_STOP - SYNCHRONOUS_GAIN_LUT_START) *                  \
        SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE +                                \
@@ -37,6 +38,26 @@ struct synchronous_gain_lut {
 
 struct prepared_synchronous_gain_curve_args {
   struct synchronous_gain_lut lut;
+  /* Constant result for input_speed <= first table point (no divide). */
+  fpt below_first_sens;
+};
+
+/*
+ * Constants shared by every point of the LUT. Upstream PR #119 recomputes
+ * these (including two logs and several divides) for each of the 194
+ * trapezoid samples; they only depend on the parameters, so build them once
+ * per parameter write.
+ */
+struct synchronous_gain_activation_params {
+  fpt log_motivity;
+  fpt gamma_const;
+  fpt log_syncspeed;
+  fpt sharpness;
+  fpt sharpness_recip;
+  fpt minimum_sens;
+  fpt maximum_sens;
+  fpt sync_speed;
+  bool use_linear_clamp;
 };
 
 static inline fpt __synchronous_gain_ln(fpt value) {
@@ -66,46 +87,60 @@ static inline fpt __synchronous_gain_tanh(fpt value) {
   return fpt_tanh(value);
 }
 
-static inline fpt
-__synchronous_gain_activation(fpt input_speed,
-                              struct synchronous_gain_curve_args args) {
-  fpt log_motivity = __synchronous_gain_ln(args.motivity);
-  fpt gamma_const = fpt_div(args.gamma, log_motivity);
-  fpt log_syncspeed = __synchronous_gain_ln(args.sync_speed);
-  fpt sharpness = args.smooth == 0 ? fpt_rconst(16.0)
-                                   : fpt_div(fpt_rconst(0.5), args.smooth);
-  int use_linear_clamp = sharpness >= fpt_rconst(16.0);
-  fpt sharpness_recip = fpt_div(FIXEDPT_ONE, sharpness);
+static inline struct synchronous_gain_activation_params
+__synchronous_gain_prepare_activation(struct synchronous_gain_curve_args args) {
+  const fpt log_motivity = __synchronous_gain_ln(args.motivity);
+  const fpt sharpness = args.smooth == 0 ? fpt_rconst(16.0)
+                                         : fpt_div(fpt_rconst(0.5), args.smooth);
 
-  if (use_linear_clamp) {
-    fpt log_space = fpt_mul(
-        gamma_const, (__synchronous_gain_ln(input_speed) - log_syncspeed));
+  return (struct synchronous_gain_activation_params){
+      .log_motivity = log_motivity,
+      .gamma_const = fpt_div(args.gamma, log_motivity),
+      .log_syncspeed = __synchronous_gain_ln(args.sync_speed),
+      .sharpness = sharpness,
+      .sharpness_recip = fpt_div(FIXEDPT_ONE, sharpness),
+      .minimum_sens = fpt_div(FIXEDPT_ONE, args.motivity),
+      .maximum_sens = args.motivity,
+      .sync_speed = args.sync_speed,
+      .use_linear_clamp = sharpness >= fpt_rconst(16.0),
+  };
+}
+
+static inline fpt
+__synchronous_gain_activation(
+    fpt input_speed,
+    const struct synchronous_gain_activation_params *params) {
+  if (params->use_linear_clamp) {
+    fpt log_space =
+        fpt_mul(params->gamma_const,
+                (__synchronous_gain_ln(input_speed) - params->log_syncspeed));
 
     if (log_space < -FIXEDPT_ONE)
-      return fpt_div(FIXEDPT_ONE, args.motivity);
+      return params->minimum_sens;
     if (log_space > FIXEDPT_ONE)
-      return args.motivity;
-    return fpt_exp(fpt_mul(log_space, log_motivity));
+      return params->maximum_sens;
+    return fpt_exp(fpt_mul(log_space, params->log_motivity));
   }
 
-  if (input_speed == args.sync_speed)
+  if (input_speed == params->sync_speed)
     return FIXEDPT_ONE;
 
   {
-    fpt log_diff = __synchronous_gain_ln(input_speed) - log_syncspeed;
+    fpt log_diff =
+        __synchronous_gain_ln(input_speed) - params->log_syncspeed;
 
     if (log_diff > 0) {
-      fpt log_space = fpt_mul(gamma_const, log_diff);
+      fpt log_space = fpt_mul(params->gamma_const, log_diff);
       fpt exponent =
-          fpt_pow(__synchronous_gain_tanh(fpt_pow(log_space, sharpness)),
-                  sharpness_recip);
-      return fpt_exp(fpt_mul(exponent, log_motivity));
+          fpt_pow(__synchronous_gain_tanh(fpt_pow(log_space, params->sharpness)),
+                  params->sharpness_recip);
+      return fpt_exp(fpt_mul(exponent, params->log_motivity));
     } else {
-      fpt log_space = fpt_mul(-gamma_const, log_diff);
+      fpt log_space = fpt_mul(-params->gamma_const, log_diff);
       fpt exponent =
-          -fpt_pow(__synchronous_gain_tanh(fpt_pow(log_space, sharpness)),
-                   sharpness_recip);
-      return fpt_exp(fpt_mul(exponent, log_motivity));
+          -fpt_pow(__synchronous_gain_tanh(fpt_pow(log_space, params->sharpness)),
+                   params->sharpness_recip);
+      return fpt_exp(fpt_mul(exponent, params->log_motivity));
     }
   }
 }
@@ -119,55 +154,96 @@ static inline fpt __synchronous_gain_pow2(int exponent) {
 static inline fpt __synchronous_gain_x(int index) {
   int octave = index / SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE;
   int step = index % SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE;
-  fpt octave_start =
-      __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_START + octave);
+  fpt step_size =
+      __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_START + octave -
+                              SYNCHRONOUS_GAIN_LUT_POINTS_SHIFT);
 
-  return fpt_mul(fpt_fromint(step + SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE),
-                 fpt_div(octave_start,
-                         fpt_fromint(SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE)));
+  return fpt_mul(
+      fpt_fromint(step + SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE), step_size);
 }
 
 static inline void
 __synchronous_gain_lut_init(struct synchronous_gain_lut *lut,
                             struct synchronous_gain_curve_args args) {
+  const struct synchronous_gain_activation_params params =
+      __synchronous_gain_prepare_activation(args);
   fpt sum = 0;
   fpt previous_x = 0;
   int i;
 
   for (i = 0; i < SYNCHRONOUS_GAIN_LUT_SIZE; i++) {
     fpt x = __synchronous_gain_x(i);
-    fpt interval = fpt_div(x - previous_x, fpt_fromint(2));
+    /* Positive difference, division by 2 is exact in fixed point. */
+    fpt interval = (x - previous_x) >> 1;
 
-    sum += fpt_mul(__synchronous_gain_activation(previous_x + interval, args),
-                   interval);
-    sum += fpt_mul(__synchronous_gain_activation(x, args), interval);
+    sum += fpt_mul(
+        __synchronous_gain_activation(previous_x + interval, &params),
+        interval);
+    sum += fpt_mul(__synchronous_gain_activation(x, &params), interval);
     lut->velocity[i] = sum;
     previous_x = x;
   }
 }
 
+/*
+ * Table spans 2^-3 .. 2^9 counts/ms in eight pieces per octave. The octave
+ * is the integer log2 of the speed, found with one bit scan instead of the
+ * loop PR #119 used (up to 11 comparisons on every report). Since every
+ * octave base is a power of two, the interpolation index is an exact shift
+ * rather than another fixed-point divide.
+ */
+static inline int __synchronous_gain_lut_octave(fpt input_speed) {
+  const unsigned long long bits = (unsigned long long)input_speed;
+  const int msb = 63 - __builtin_clzll(bits);
+  int exponent = msb - FIXEDPT_FBITS;
+
+  if (exponent < SYNCHRONOUS_GAIN_LUT_START)
+    exponent = SYNCHRONOUS_GAIN_LUT_START;
+  if (exponent > SYNCHRONOUS_GAIN_LUT_STOP - 1)
+    exponent = SYNCHRONOUS_GAIN_LUT_STOP - 1;
+  return exponent;
+}
+
 static inline fpt
-__synchronous_gain_lut_lookup(fpt input_speed,
-                              const struct synchronous_gain_lut *lut) {
-  const fpt x_start = __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_START);
-  int exponent = SYNCHRONOUS_GAIN_LUT_START;
+__synchronous_gain_lut_lookup_above(fpt input_speed,
+                                    const struct synchronous_gain_lut *lut) {
+  const fpt top_speed = __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_STOP);
+  int exponent;
   fpt base;
+  fpt offset;
+  int shift;
   fpt index_f;
   int index;
   fpt velocity;
 
-  if (input_speed <= x_start)
-    return fpt_div(lut->velocity[0], x_start);
+  /*
+   * Past the last table point the reference implementation extrapolates the
+   * final segment linearly. Compute that as slope + intercept / speed instead
+   * of multiplying a large index fraction by the segment delta: the latter
+   * overflows 32-bit fixed point at max device speed (and is needless work).
+   */
+  if (input_speed > top_speed) {
+    const fpt top_step = __synchronous_gain_pow2(
+        SYNCHRONOUS_GAIN_LUT_STOP - 1 - SYNCHRONOUS_GAIN_LUT_POINTS_SHIFT);
+    const fpt last = lut->velocity[SYNCHRONOUS_GAIN_LUT_SIZE - 1];
+    const fpt previous = lut->velocity[SYNCHRONOUS_GAIN_LUT_SIZE - 2];
+    const fpt slope = fpt_div(last - previous, top_step);
+    const fpt intercept = last - fpt_mul(slope, top_speed);
+    return fpt_add(slope, fpt_div(intercept, input_speed));
+  }
 
-  while (exponent < SYNCHRONOUS_GAIN_LUT_STOP - 1 &&
-         input_speed >= __synchronous_gain_pow2(exponent + 1))
-    exponent++;
-
+  exponent = __synchronous_gain_lut_octave(input_speed);
   base = __synchronous_gain_pow2(exponent);
+  offset = input_speed - base;
+  shift = SYNCHRONOUS_GAIN_LUT_POINTS_SHIFT - exponent;
   index_f = fpt_fromint((exponent - SYNCHRONOUS_GAIN_LUT_START) *
-                        SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE) +
-            fpt_mul(fpt_div(input_speed - base, base),
-                    fpt_fromint(SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE));
+                        SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE);
+
+  if (shift >= 0)
+    index_f += offset << shift;
+  else
+    index_f += offset >> -shift;
+
   index = fpt_toint(index_f);
   if (index > SYNCHRONOUS_GAIN_LUT_SIZE - 2)
     index = SYNCHRONOUS_GAIN_LUT_SIZE - 2;
@@ -178,22 +254,40 @@ __synchronous_gain_lut_lookup(fpt input_speed,
   return fpt_div(velocity, input_speed);
 }
 
+static inline fpt
+__synchronous_gain_lut_lookup(fpt input_speed,
+                              const struct synchronous_gain_lut *lut) {
+  if (input_speed <= __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_START))
+    /* Divide by 2^-3 is an exact multiply by 8. */
+    return fpt_mul(lut->velocity[0],
+                   fpt_fromint(1 << -SYNCHRONOUS_GAIN_LUT_START));
+
+  return __synchronous_gain_lut_lookup_above(input_speed, lut);
+}
+
 static inline struct prepared_synchronous_gain_curve_args
 prepare_synchronous_gain_curve_args(struct synchronous_gain_curve_args args) {
   struct prepared_synchronous_gain_curve_args prepared;
   __synchronous_gain_lut_init(&prepared.lut, args);
+  prepared.below_first_sens =
+      fpt_mul(prepared.lut.velocity[0],
+              fpt_fromint(1 << -SYNCHRONOUS_GAIN_LUT_START));
   return prepared;
 }
 
 static inline fpt __prepared_synchronous_gain_sens_fun(
-    fpt input_speed, struct prepared_synchronous_gain_curve_args args) {
-  return __synchronous_gain_lut_lookup(input_speed, &args.lut);
+    fpt input_speed,
+    const struct prepared_synchronous_gain_curve_args *args) {
+  if (input_speed <= __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_START))
+    return args->below_first_sens;
+  return __synchronous_gain_lut_lookup_above(input_speed, &args->lut);
 }
 
 static inline fpt __synchronous_gain_sens_fun(
     fpt input_speed, struct synchronous_gain_curve_args args) {
-  return __prepared_synchronous_gain_sens_fun(
-      input_speed, prepare_synchronous_gain_curve_args(args));
+  struct prepared_synchronous_gain_curve_args prepared =
+      prepare_synchronous_gain_curve_args(args);
+  return __prepared_synchronous_gain_sens_fun(input_speed, &prepared);
 }
 
 #endif

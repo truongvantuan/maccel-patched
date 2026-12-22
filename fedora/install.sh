@@ -24,10 +24,14 @@ if [[ ${EUID} -ne 0 ]]; then
 fi
 
 echo "== packages"
-dnf install -y dkms "kernel-devel-${kver}" kernel-headers gcc make
-if [[ ${with_cli} -eq 1 ]]; then
-  dnf install -y cargo rust git
+pkgs=(dkms gcc make)
+if [[ ! -e /lib/modules/${kver}/build ]]; then
+  pkgs+=("kernel-devel-${kver}" kernel-headers)
 fi
+if [[ ${with_cli} -eq 1 ]]; then
+  pkgs+=(cargo rust git)
+fi
+dnf install -y "${pkgs[@]}"
 
 if [[ ! -e /lib/modules/${kver}/build ]]; then
   echo "error: kernel headers for ${kver} are missing." >&2
@@ -61,19 +65,34 @@ systemd-sysusers /usr/lib/sysusers.d/maccel.conf >/dev/null 2>&1 || true
 udevadm control --reload
 
 echo "== load"
-modprobe -r maccel >/dev/null 2>&1 || true
+if lsmod | grep -q '^maccel '; then
+  if ! modprobe -r maccel; then
+    echo "error: could not unload the running maccel module." >&2
+    echo "       Close the TUI (it holds /dev/maccel) and rerun." >&2
+    exit 1
+  fi
+fi
 modprobe maccel
 sleep 0.5
 cat /sys/module/maccel/version
 
 if [[ ${with_cli} -eq 1 ]]; then
-  echo "== CLI/TUI from upstream source"
+  echo "== CLI/TUI from upstream source (Synchronous Gain capable)"
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
-  git clone --depth 1 https://github.com/Gnarus-G/maccel "${tmp}/maccel"
+  # Upstream main is still 0.6.0 and cannot select driver mode 4. Build PR
+  # #119's branch by default; override with MACCEL_CLI_REF=main if desired.
+  cli_ref=${MACCEL_CLI_REF:-feat/78-synchronous-gain}
+  if ! git clone --depth 1 --branch "${cli_ref}" \
+      https://github.com/Gnarus-G/maccel "${tmp}/maccel" 2>/dev/null; then
+    rm -rf "${tmp}/maccel"
+    echo "warning: could not fetch ${cli_ref}; using upstream main (mode 4" >&2
+    echo "         will need sysfs configuration instead of the CLI)" >&2
+    git clone --depth 1 https://github.com/Gnarus-G/maccel "${tmp}/maccel"
+  fi
   ( cd "${tmp}/maccel" && cargo build --release --bin maccel )
   install -Dm755 "${tmp}/maccel/target/release/maccel" /usr/bin/maccel
-  echo "installed /usr/bin/maccel"
+  echo "installed /usr/bin/maccel ($( /usr/bin/maccel --version 2>/dev/null || echo unknown))"
 else
   echo
   echo "No CLI installed. Either re-run with --with-cli, or drive the driver"

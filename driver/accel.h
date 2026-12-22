@@ -82,6 +82,8 @@ struct accel_carry {
 #define MACCEL_MAX_OUTPUT_CAP fpt_rconst(64.0)
 #define MACCEL_MAX_TOTAL_SENS fpt_rconst(64.0)
 #define MACCEL_MIN_SENS_MULT fpt_rconst(0.01)
+/* Midpoint speed beyond this is far past any real device's report rate. */
+#define MACCEL_MAX_SYNC_SPEED fpt_rconst(16384.0)
 /* Physically impossible for one report; guards fixed point overflow. */
 #define MACCEL_MAX_INPUT 4096
 
@@ -106,6 +108,7 @@ static inline void sanitize_sync_curve(fpt *gamma, fpt *smooth, fpt *motivity,
   *motivity = fpt_clamp(*motivity, fpt_rconst(1.01), fpt_rconst(16.0));
   if (*sync_speed <= fpt_rconst(0.01))
     *sync_speed = fpt_rconst(0.01);
+  *sync_speed = fpt_clamp(*sync_speed, fpt_rconst(0.01), MACCEL_MAX_SYNC_SPEED);
 }
 
 static inline void sanitize_accel_args(struct accel_args *args) {
@@ -256,41 +259,44 @@ static inline struct vector sensitivity(fpt input_speed,
 }
 
 static inline struct vector
-prepared_sensitivity(fpt input_speed, struct prepared_accel_args args) {
+prepared_sensitivity(fpt input_speed,
+                     const struct prepared_accel_args *args) {
   fpt sens;
 
-  switch (args.tag) {
+  switch (args->tag) {
   case synchronous_gain:
-    dbg("accel mode %d: synchronous_gain", args.tag);
-    sens = __prepared_synchronous_gain_sens_fun(input_speed,
-                                                args.args.synchronous_gain);
+    dbg("accel mode %d: synchronous_gain", args->tag);
+    sens = __prepared_synchronous_gain_sens_fun(
+        input_speed, &args->args.synchronous_gain);
     break;
   case synchronous:
-    dbg("accel mode %d: synchronous", args.tag);
-    sens = __prepared_synchronous_sens_fun(input_speed, args.args.synchronous);
+    dbg("accel mode %d: synchronous", args->tag);
+    sens = __prepared_synchronous_sens_fun(input_speed,
+                                           &args->args.synchronous);
     break;
   case natural:
-    dbg("accel mode %d: natural", args.tag);
-    sens = __prepared_natural_sens_fun(input_speed, args.args.natural);
+    dbg("accel mode %d: natural", args->tag);
+    sens = __prepared_natural_sens_fun(input_speed, &args->args.natural);
     break;
   case linear:
-    dbg("accel mode %d: linear", args.tag);
-    sens = __prepared_linear_sens_fun(input_speed, args.args.linear);
+    dbg("accel mode %d: linear", args->tag);
+    sens = __prepared_linear_sens_fun(input_speed, &args->args.linear);
     break;
   case no_accel:
-    dbg("accel mode %d: no_accel", args.tag);
+    dbg("accel mode %d: no_accel", args->tag);
     sens = FIXEDPT_ONE;
     break;
   default:
     sens = FIXEDPT_ONE;
   }
-  sens = fpt_mul(sens, args.sens_mult);
-  return (struct vector){sens, fpt_mul(sens, args.yx_ratio)};
+  sens = fpt_mul(sens, args->sens_mult);
+  return (struct vector){sens, fpt_mul(sens, args->yx_ratio)};
 }
 
-static inline void f_accelerate_prepared(int *x, int *y, fpt time_interval_ms,
-                                         struct prepared_accel_args args,
-                                         struct accel_carry *carry) {
+static inline void
+f_accelerate_prepared(int *x, int *y, fpt time_interval_ms,
+                      const struct prepared_accel_args *args,
+                      struct accel_carry *carry) {
   /*
    * No usable interval (two reports in the same clock tick, or a caller that
    * passed zero): leave the movement untouched instead of dividing by zero.
@@ -310,9 +316,9 @@ static inline void f_accelerate_prepared(int *x, int *y, fpt time_interval_ms,
   fpt dx = fpt_fromint(*x);
   fpt dy = fpt_fromint(*y);
 
-  if (args.rotation_enabled) {
-    fpt dx_rot = fpt_mul(dx, args.cos_angle) - fpt_mul(dy, args.sin_angle);
-    fpt dy_rot = fpt_mul(dx, args.sin_angle) + fpt_mul(dy, args.cos_angle);
+  if (args->rotation_enabled) {
+    fpt dx_rot = fpt_mul(dx, args->cos_angle) - fpt_mul(dy, args->sin_angle);
+    fpt dy_rot = fpt_mul(dx, args->sin_angle) + fpt_mul(dy, args->cos_angle);
 
     dbg("rotated x:               %s", fptoa(dx_rot));
     dbg("rotated y:               %s", fptoa(dy_rot));
@@ -325,9 +331,9 @@ static inline void f_accelerate_prepared(int *x, int *y, fpt time_interval_ms,
   dbg("in: x (fpt conversion) %s", fptoa(dx));
   dbg("in: y (fpt conversion) %s", fptoa(dy));
 
-  dbg("dpi adjustment factor:     %s", fptoa(args.dpi_factor));
-  dx = fpt_mul(dx, args.dpi_factor);
-  dy = fpt_mul(dy, args.dpi_factor);
+  dbg("dpi adjustment factor:     %s", fptoa(args->dpi_factor));
+  dx = fpt_mul(dx, args->dpi_factor);
+  dy = fpt_mul(dy, args->dpi_factor);
 
   fpt speed_in = input_speed(dx, dy, time_interval_ms);
   struct vector sens = prepared_sensitivity(speed_in, args);
@@ -362,8 +368,8 @@ static inline void f_accelerate_prepared(int *x, int *y, fpt time_interval_ms,
 static inline void f_accelerate_ctx(int *x, int *y, fpt time_interval_ms,
                                     struct accel_args args,
                                     struct accel_carry *carry) {
-  f_accelerate_prepared(x, y, time_interval_ms, prepare_accel_args(args),
-                        carry);
+  struct prepared_accel_args prepared = prepare_accel_args(args);
+  f_accelerate_prepared(x, y, time_interval_ms, &prepared, carry);
 }
 
 static inline void f_accelerate(int *x, int *y, fpt time_interval_ms,

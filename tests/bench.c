@@ -95,7 +95,7 @@ static double measure_prepared(struct accel_args args, int dx, int dy) {
   for (int i = 0; i < 1000; i++) {
     int x = dx;
     int y = dy;
-    f_accelerate_prepared(&x, &y, ms, prepared, &carry);
+    f_accelerate_prepared(&x, &y, ms, &prepared, &carry);
     total += x;
   }
 
@@ -103,7 +103,7 @@ static double measure_prepared(struct accel_args args, int dx, int dy) {
   for (int i = 0; i < ITERATIONS; i++) {
     int x = dx;
     int y = dy;
-    f_accelerate_prepared(&x, &y, ms, prepared, &carry);
+    f_accelerate_prepared(&x, &y, ms, &prepared, &carry);
     total += x;
   }
   const double elapsed = now_seconds() - start;

@@ -17,20 +17,18 @@ cd ~/maccel-cachy
 Arch binary shipped in the local `.pkg.tar.zst` is glibc-linked against Arch's
 newer glibc and will not run on Fedora; build it there instead.
 
-Note: that builds upstream `main`'s CLI (0.6.0), which cannot select the
-driver's mode 4 (Synchronous Gain). To configure gain mode through the CLI,
-build the CLI from upstream PR #119's branch instead (driver sysfs names and
-mode ordinal 4 match this driver):
+The installer now builds the CLI from upstream PR #119's branch
+(`feat/78-synchronous-gain`, reports 0.7.0) by default, because upstream
+`main` is still 0.6.0 and cannot select the driver's mode 4 (Synchronous
+Gain). Its sysfs names and mode ordinal 4 match this driver exactly. To
+force upstream `main` instead, run `MACCEL_CLI_REF=main ./fedora/install.sh
+--with-cli`. Without the 0.7.0 CLI, gain mode remains configurable through
+sysfs (see the main README's Synchronous Gain section).
 
-```bash
-git clone --depth 1 --branch feat/78-synchronous-gain \
-  https://github.com/Gnarus-G/maccel /tmp/maccel-pr119
-( cd /tmp/maccel-pr119 && cargo build --release --bin maccel )
-sudo install -m755 /tmp/maccel-pr119/target/release/maccel /usr/bin/maccel
-```
-
-Without it, gain mode is configurable through sysfs only (see the main
-README's Synchronous Gain section).
+The installer only requests `kernel-devel-<running>` when
+`/lib/modules/<running>/build` is absent (custom koon kernels already have
+it), and refuses to silently reload a stale module if unloading is blocked
+(close the TUI first).
 
 The script installs:
 
@@ -66,7 +64,7 @@ every rebuild:
 ```bash
 sudo tee /etc/dkms/sign_helper.sh >/dev/null <<'EOF'
 #!/bin/sh
-/usr/src/kernels/"$1"/scripts/sign-file sha256 /var/lib/dkms/mok.key /var/lib/dkms/mok.pub "$2"
+/usr/src/kernels/"$1"/scripts/sign-file sha256 /var/lib/dkms/mok.key /var/lib/dkms/mok.der "$2"
 EOF
 sudo chmod +x /etc/dkms/sign_helper.sh
 sudo sed -i 's|^#\?sign_tool=.*|sign_tool="/etc/dkms/sign_helper.sh"|' /etc/dkms/framework.conf

@@ -38,33 +38,34 @@ prepare_natural_curve_args(struct natural_curve_args args) {
  */
 static inline fpt
 __prepared_natural_sens_fun(fpt input_speed,
-                            struct prepared_natural_curve_args args) {
-  dbg("natural: offset            %s", fptoa(args.offset));
-  dbg("natural: limit             %s", fptoa(args.limit));
-  if (input_speed <= args.offset) {
+                            const struct prepared_natural_curve_args *args) {
+  dbg("natural: offset            %s", fptoa(args->offset));
+  dbg("natural: limit             %s", fptoa(args->limit));
+  if (input_speed <= args->offset) {
     return FIXEDPT_ONE;
   }
 
-  if (!args.enabled) {
+  if (!args->enabled) {
     return FIXEDPT_ONE;
   }
 
-  dbg("natural: constant          %s", fptoa(args.constant));
+  dbg("natural: constant          %s", fptoa(args->constant));
 
-  fpt offset_x = args.offset - input_speed;
-  fpt decay = fpt_exp(fpt_mul(args.accel, offset_x));
+  fpt offset_x = args->offset - input_speed;
+  fpt decay = fpt_exp(fpt_mul(args->accel, offset_x));
 
   dbg("natural: decay             %s", fptoa(decay));
 
-  fpt output_denom = fpt_div(decay, args.accel) - offset_x;
-  fpt output = fpt_mul(args.limit, output_denom) + args.constant;
+  fpt output_denom = fpt_div(decay, args->accel) - offset_x;
+  fpt output = fpt_mul(args->limit, output_denom) + args->constant;
 
   return fpt_div(output, input_speed) + FIXEDPT_ONE;
 }
 
 static inline fpt __natural_sens_fun(fpt input_speed,
                                      struct natural_curve_args args) {
-  return __prepared_natural_sens_fun(input_speed,
-                                     prepare_natural_curve_args(args));
+  struct prepared_natural_curve_args prepared =
+      prepare_natural_curve_args(args);
+  return __prepared_natural_sens_fun(input_speed, &prepared);
 }
 #endif

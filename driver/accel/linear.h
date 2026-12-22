@@ -56,11 +56,11 @@ static inline fpt linear_base_fn(fpt x, fpt accel,
  */
 static inline fpt
 __prepared_linear_sens_fun(fpt input_speed,
-                           struct prepared_linear_curve_args args) {
-  dbg("linear: accel             %s", fptoa(args.accel));
-  dbg("linear: offset            %s", fptoa(args.offset));
+                           const struct prepared_linear_curve_args *args) {
+  dbg("linear: accel             %s", fptoa(args->accel));
+  dbg("linear: offset            %s", fptoa(args->offset));
 
-  if (input_speed <= args.offset) {
+  if (input_speed <= args->offset) {
     return FIXEDPT_ONE;
   }
 
@@ -70,20 +70,20 @@ __prepared_linear_sens_fun(fpt input_speed,
    * every report for no reason. The prepared path takes the direct form; the
    * offset != 0 case still needs the divide.
    */
-  fpt sens = args.offset == 0
-                 ? fpt_mul(args.accel, input_speed)
-                 : linear_base_fn(input_speed, args.accel, args.offset);
-  dbg("linear: base_fn sens       %s", fptoa(args.accel));
+  fpt sens = args->offset == 0
+                 ? fpt_mul(args->accel, input_speed)
+                 : linear_base_fn(input_speed, args->accel, args->offset);
+  dbg("linear: base_fn sens       %s", fptoa(args->accel));
 
-  if (args.has_cap)
-    sens = minsd(sens, args.cap);
+  if (args->has_cap)
+    sens = minsd(sens, args->cap);
 
-  return fpt_add(FIXEDPT_ONE, fpt_mul(args.sign, sens));
+  return fpt_add(FIXEDPT_ONE, fpt_mul(args->sign, sens));
 }
 
 static inline fpt __linear_sens_fun(fpt input_speed,
                                     struct linear_curve_args args) {
-  return __prepared_linear_sens_fun(input_speed,
-                                    prepare_linear_curve_args(args));
+  struct prepared_linear_curve_args prepared = prepare_linear_curve_args(args);
+  return __prepared_linear_sens_fun(input_speed, &prepared);
 }
 #endif // !__ACCEL_LINEAR_H_

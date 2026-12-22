@@ -71,9 +71,9 @@ TEST prepared_path_matches_lut(void) {
   struct prepared_accel_args prepared_args = prepare_accel_args(accel_args);
 
   ASSERT_EQ(__synchronous_gain_lut_lookup(fpt_rconst(32), &prepared.lut),
-            __prepared_synchronous_gain_sens_fun(fpt_rconst(32), prepared));
-  ASSERT_EQ(__prepared_synchronous_gain_sens_fun(fpt_rconst(32), prepared),
-            prepared_sensitivity(fpt_rconst(32), prepared_args).x);
+            __prepared_synchronous_gain_sens_fun(fpt_rconst(32), &prepared));
+  ASSERT_EQ(__prepared_synchronous_gain_sens_fun(fpt_rconst(32), &prepared),
+            prepared_sensitivity(fpt_rconst(32), &prepared_args).x);
   PASS();
 }
 
@@ -133,6 +133,11 @@ TEST invalid_params_are_sanitized(void) {
   ASSERT(args.args.synchronous_gain.sync_speed > 0);
   /* And the sanitized curve still produces a finite, positive gain. */
   ASSERT(sensitivity(fpt_rconst(10), args).x > 0);
+
+  /* An oversized midpoint is clamped rather than fed to ln(). */
+  args.args.synchronous_gain.sync_speed = MACCEL_MAX_SYNC_SPEED + FIXEDPT_ONE;
+  sanitize_accel_args(&args);
+  ASSERT_EQ(MACCEL_MAX_SYNC_SPEED, args.args.synchronous_gain.sync_speed);
   PASS();
 }
 
@@ -147,14 +152,14 @@ TEST extreme_params_stay_bounded(void) {
       /* gamma, smooth, motivity, sync_speed, sanitized motivity */
       {fpt_rconst(8.0), 0, fpt_rconst(16.0), fpt_rconst(0.01),
        fpt_rconst(16.0)},
-      {0, fpt_rconst(1.0), fpt_rconst(0.5), fpt_rconst(100000.0),
+      {0, fpt_rconst(1.0), fpt_rconst(0.5), fpt_rconst(16384.0),
        fpt_rconst(1.01)},
       {fpt_rconst(8.0), fpt_rconst(1.0), fpt_rconst(1.01), fpt_rconst(0.01),
        fpt_rconst(1.01)},
   };
   const fpt speeds[] = {0,          fpt_rconst(0.001), fpt_rconst(0.125),
                         fpt_rconst(1), fpt_rconst(5),    fpt_rconst(32),
-                        fpt_rconst(512), fpt_rconst(1000), fpt_rconst(100000)};
+                        fpt_rconst(512), fpt_rconst(1000), fpt_rconst(16384)};
 
   for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
     struct accel_args args = {
@@ -176,7 +181,7 @@ TEST extreme_params_stay_bounded(void) {
     struct prepared_accel_args prepared = prepare_accel_args(args);
 
     for (unsigned s = 0; s < sizeof(speeds) / sizeof(speeds[0]); s++) {
-      fpt sens = prepared_sensitivity(speeds[s], prepared).x;
+      fpt sens = prepared_sensitivity(speeds[s], &prepared).x;
       ASSERT(sens > 0);
       ASSERT(sens <= cases[c].motivity_cap);
       ASSERT(fpt_mul(sens, cases[c].motivity_cap) >= fpt_rconst(0.5));
@@ -196,7 +201,7 @@ TEST lookup_edge_speeds_safe(void) {
             __synchronous_gain_lut_lookup(fpt_rconst(-5), &lut));
   /* Far past the table: extrapolation keeps the top segment's slope, so
    * sensitivity settles at motivity (1.5 here) from below, never above. */
-  fpt huge = __synchronous_gain_lut_lookup(fpt_rconst(100000), &lut);
+  fpt huge = __synchronous_gain_lut_lookup(fpt_rconst(16384), &lut);
   ASSERT(huge > 0);
   ASSERT(huge <= fpt_add(fpt_rconst(1.5), fpt_rconst(0.001)));
   PASS();

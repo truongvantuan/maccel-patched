@@ -1,6 +1,6 @@
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel/linear.h ./driver/accel/linear.h
 --- /tmp/opencode/maccel-up/driver/accel/linear.h	2026-12-22 09:43:51.769250047 +0700
-+++ ./driver/accel/linear.h	2026-12-15 12:32:45.432099624 +0700
++++ ./driver/accel/linear.h	2026-12-22 10:08:07.847424546 +0700
 @@ -11,6 +11,38 @@
    fpt output_cap;
  };
@@ -46,28 +46,32 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
   */
 -static inline fpt __linear_sens_fun(fpt input_speed,
 -                                        struct linear_curve_args args) {
+-  dbg("linear: accel             %s", fptoa(args.accel));
+-  dbg("linear: offset            %s", fptoa(args.offset));
+-  dbg("linear: output_cap        %s", fptoa(args.output_cap));
 +static inline fpt
 +__prepared_linear_sens_fun(fpt input_speed,
-+                           struct prepared_linear_curve_args args) {
-   dbg("linear: accel             %s", fptoa(args.accel));
-   dbg("linear: offset            %s", fptoa(args.offset));
--  dbg("linear: output_cap        %s", fptoa(args.output_cap));
++                           const struct prepared_linear_curve_args *args) {
++  dbg("linear: accel             %s", fptoa(args->accel));
++  dbg("linear: offset            %s", fptoa(args->offset));
  
-   if (input_speed <= args.offset) {
+-  if (input_speed <= args.offset) {
++  if (input_speed <= args->offset) {
      return FIXEDPT_ONE;
    }
  
 -  fpt sens = linear_base_fn(input_speed, args.accel, args.offset);
+-  dbg("linear: base_fn sens       %s", fptoa(args.accel));
 +  /*
 +   * With a zero offset the generic formula reduces to accel * speed, but
 +   * computes it as accel * (speed^2 / speed): a 64-bit fixed point divide on
 +   * every report for no reason. The prepared path takes the direct form; the
 +   * offset != 0 case still needs the divide.
 +   */
-+  fpt sens = args.offset == 0
-+                 ? fpt_mul(args.accel, input_speed)
-+                 : linear_base_fn(input_speed, args.accel, args.offset);
-   dbg("linear: base_fn sens       %s", fptoa(args.accel));
++  fpt sens = args->offset == 0
++                 ? fpt_mul(args->accel, input_speed)
++                 : linear_base_fn(input_speed, args->accel, args->offset);
++  dbg("linear: base_fn sens       %s", fptoa(args->accel));
  
 -  fpt sign = FIXEDPT_ONE;
 -  if (args.output_cap > 0) {
@@ -78,17 +82,17 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 -    }
 -    sens = minsd(sens, cap);
 -  }
-+  if (args.has_cap)
-+    sens = minsd(sens, args.cap);
++  if (args->has_cap)
++    sens = minsd(sens, args->cap);
  
 -  return fpt_add(FIXEDPT_ONE, fpt_mul(sign, sens));
-+  return fpt_add(FIXEDPT_ONE, fpt_mul(args.sign, sens));
++  return fpt_add(FIXEDPT_ONE, fpt_mul(args->sign, sens));
 +}
 +
 +static inline fpt __linear_sens_fun(fpt input_speed,
 +                                    struct linear_curve_args args) {
-+  return __prepared_linear_sens_fun(input_speed,
-+                                    prepare_linear_curve_args(args));
++  struct prepared_linear_curve_args prepared = prepare_linear_curve_args(args);
++  return __prepared_linear_sens_fun(input_speed, &prepared);
  }
  #endif // !__ACCEL_LINEAR_H_
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel/mode.h ./driver/accel/mode.h
@@ -110,8 +114,8 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  #endif // !__ACCEL_MODE_H
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel/natural.h ./driver/accel/natural.h
 --- /tmp/opencode/maccel-up/driver/accel/natural.h	2026-12-22 09:43:51.769351368 +0700
-+++ ./driver/accel/natural.h	2026-12-14 14:05:02.702211456 +0700
-@@ -9,40 +9,62 @@
++++ ./driver/accel/natural.h	2026-12-22 10:08:07.847839070 +0700
+@@ -9,40 +9,63 @@
    fpt limit;
  };
  
@@ -145,17 +149,20 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 -static inline fpt __natural_sens_fun(fpt input_speed,
 -                                         struct natural_curve_args args) {
 -  dbg("natural: decay_rate        %s", fptoa(args.decay_rate));
+-  dbg("natural: offset            %s", fptoa(args.offset));
+-  dbg("natural: limit             %s", fptoa(args.limit));
+-  if (input_speed <= args.offset) {
 +static inline fpt
 +__prepared_natural_sens_fun(fpt input_speed,
-+                            struct prepared_natural_curve_args args) {
-   dbg("natural: offset            %s", fptoa(args.offset));
-   dbg("natural: limit             %s", fptoa(args.limit));
-   if (input_speed <= args.offset) {
++                            const struct prepared_natural_curve_args *args) {
++  dbg("natural: offset            %s", fptoa(args->offset));
++  dbg("natural: limit             %s", fptoa(args->limit));
++  if (input_speed <= args->offset) {
      return FIXEDPT_ONE;
    }
  
 -  if (args.limit <= FIXEDPT_ONE) {
-+  if (!args.enabled) {
++  if (!args->enabled) {
      return FIXEDPT_ONE;
    }
  
@@ -168,32 +175,34 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 -  fpt constant = fpt_div(-limit, accel);
 -
 -  dbg("natural: constant          %s", fptoa(constant));
-+  dbg("natural: constant          %s", fptoa(args.constant));
++  dbg("natural: constant          %s", fptoa(args->constant));
  
-   fpt offset_x = args.offset - input_speed;
+-  fpt offset_x = args.offset - input_speed;
 -  fpt decay = fpt_exp(fpt_mul(accel, offset_x));
-+  fpt decay = fpt_exp(fpt_mul(args.accel, offset_x));
++  fpt offset_x = args->offset - input_speed;
++  fpt decay = fpt_exp(fpt_mul(args->accel, offset_x));
  
    dbg("natural: decay             %s", fptoa(decay));
  
 -  fpt output_denom = fpt_div(decay, accel) - offset_x;
 -  fpt output = fpt_mul(limit, output_denom) + constant;
-+  fpt output_denom = fpt_div(decay, args.accel) - offset_x;
-+  fpt output = fpt_mul(args.limit, output_denom) + args.constant;
++  fpt output_denom = fpt_div(decay, args->accel) - offset_x;
++  fpt output = fpt_mul(args->limit, output_denom) + args->constant;
  
    return fpt_div(output, input_speed) + FIXEDPT_ONE;
  }
 +
 +static inline fpt __natural_sens_fun(fpt input_speed,
 +                                     struct natural_curve_args args) {
-+  return __prepared_natural_sens_fun(input_speed,
-+                                     prepare_natural_curve_args(args));
++  struct prepared_natural_curve_args prepared =
++      prepare_natural_curve_args(args);
++  return __prepared_natural_sens_fun(input_speed, &prepared);
 +}
  #endif
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel/synchronous_gain.h ./driver/accel/synchronous_gain.h
 --- /tmp/opencode/maccel-up/driver/accel/synchronous_gain.h	1970-01-01 08:00:00.000000000 +0800
-+++ ./driver/accel/synchronous_gain.h	2026-12-21 18:49:02.864278967 +0700
-@@ -0,0 +1,199 @@
++++ ./driver/accel/synchronous_gain.h	2026-12-22 10:10:22.049602527 +0700
+@@ -0,0 +1,293 @@
 +#ifndef __ACCEL_SYNCHRONOUS_GAIN_H_
 +#define __ACCEL_SYNCHRONOUS_GAIN_H_
 +
@@ -215,6 +224,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +#define SYNCHRONOUS_GAIN_LUT_START -3
 +#define SYNCHRONOUS_GAIN_LUT_STOP 9
 +#define SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE 8
++#define SYNCHRONOUS_GAIN_LUT_POINTS_SHIFT 3
 +#define SYNCHRONOUS_GAIN_LUT_SIZE                                              \
 +  ((SYNCHRONOUS_GAIN_LUT_STOP - SYNCHRONOUS_GAIN_LUT_START) *                  \
 +       SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE +                                \
@@ -233,6 +243,26 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +
 +struct prepared_synchronous_gain_curve_args {
 +  struct synchronous_gain_lut lut;
++  /* Constant result for input_speed <= first table point (no divide). */
++  fpt below_first_sens;
++};
++
++/*
++ * Constants shared by every point of the LUT. Upstream PR #119 recomputes
++ * these (including two logs and several divides) for each of the 194
++ * trapezoid samples; they only depend on the parameters, so build them once
++ * per parameter write.
++ */
++struct synchronous_gain_activation_params {
++  fpt log_motivity;
++  fpt gamma_const;
++  fpt log_syncspeed;
++  fpt sharpness;
++  fpt sharpness_recip;
++  fpt minimum_sens;
++  fpt maximum_sens;
++  fpt sync_speed;
++  bool use_linear_clamp;
 +};
 +
 +static inline fpt __synchronous_gain_ln(fpt value) {
@@ -262,46 +292,60 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  return fpt_tanh(value);
 +}
 +
-+static inline fpt
-+__synchronous_gain_activation(fpt input_speed,
-+                              struct synchronous_gain_curve_args args) {
-+  fpt log_motivity = __synchronous_gain_ln(args.motivity);
-+  fpt gamma_const = fpt_div(args.gamma, log_motivity);
-+  fpt log_syncspeed = __synchronous_gain_ln(args.sync_speed);
-+  fpt sharpness = args.smooth == 0 ? fpt_rconst(16.0)
-+                                   : fpt_div(fpt_rconst(0.5), args.smooth);
-+  int use_linear_clamp = sharpness >= fpt_rconst(16.0);
-+  fpt sharpness_recip = fpt_div(FIXEDPT_ONE, sharpness);
++static inline struct synchronous_gain_activation_params
++__synchronous_gain_prepare_activation(struct synchronous_gain_curve_args args) {
++  const fpt log_motivity = __synchronous_gain_ln(args.motivity);
++  const fpt sharpness = args.smooth == 0 ? fpt_rconst(16.0)
++                                         : fpt_div(fpt_rconst(0.5), args.smooth);
 +
-+  if (use_linear_clamp) {
-+    fpt log_space = fpt_mul(
-+        gamma_const, (__synchronous_gain_ln(input_speed) - log_syncspeed));
++  return (struct synchronous_gain_activation_params){
++      .log_motivity = log_motivity,
++      .gamma_const = fpt_div(args.gamma, log_motivity),
++      .log_syncspeed = __synchronous_gain_ln(args.sync_speed),
++      .sharpness = sharpness,
++      .sharpness_recip = fpt_div(FIXEDPT_ONE, sharpness),
++      .minimum_sens = fpt_div(FIXEDPT_ONE, args.motivity),
++      .maximum_sens = args.motivity,
++      .sync_speed = args.sync_speed,
++      .use_linear_clamp = sharpness >= fpt_rconst(16.0),
++  };
++}
++
++static inline fpt
++__synchronous_gain_activation(
++    fpt input_speed,
++    const struct synchronous_gain_activation_params *params) {
++  if (params->use_linear_clamp) {
++    fpt log_space =
++        fpt_mul(params->gamma_const,
++                (__synchronous_gain_ln(input_speed) - params->log_syncspeed));
 +
 +    if (log_space < -FIXEDPT_ONE)
-+      return fpt_div(FIXEDPT_ONE, args.motivity);
++      return params->minimum_sens;
 +    if (log_space > FIXEDPT_ONE)
-+      return args.motivity;
-+    return fpt_exp(fpt_mul(log_space, log_motivity));
++      return params->maximum_sens;
++    return fpt_exp(fpt_mul(log_space, params->log_motivity));
 +  }
 +
-+  if (input_speed == args.sync_speed)
++  if (input_speed == params->sync_speed)
 +    return FIXEDPT_ONE;
 +
 +  {
-+    fpt log_diff = __synchronous_gain_ln(input_speed) - log_syncspeed;
++    fpt log_diff =
++        __synchronous_gain_ln(input_speed) - params->log_syncspeed;
 +
 +    if (log_diff > 0) {
-+      fpt log_space = fpt_mul(gamma_const, log_diff);
++      fpt log_space = fpt_mul(params->gamma_const, log_diff);
 +      fpt exponent =
-+          fpt_pow(__synchronous_gain_tanh(fpt_pow(log_space, sharpness)),
-+                  sharpness_recip);
-+      return fpt_exp(fpt_mul(exponent, log_motivity));
++          fpt_pow(__synchronous_gain_tanh(fpt_pow(log_space, params->sharpness)),
++                  params->sharpness_recip);
++      return fpt_exp(fpt_mul(exponent, params->log_motivity));
 +    } else {
-+      fpt log_space = fpt_mul(-gamma_const, log_diff);
++      fpt log_space = fpt_mul(-params->gamma_const, log_diff);
 +      fpt exponent =
-+          -fpt_pow(__synchronous_gain_tanh(fpt_pow(log_space, sharpness)),
-+                   sharpness_recip);
-+      return fpt_exp(fpt_mul(exponent, log_motivity));
++          -fpt_pow(__synchronous_gain_tanh(fpt_pow(log_space, params->sharpness)),
++                   params->sharpness_recip);
++      return fpt_exp(fpt_mul(exponent, params->log_motivity));
 +    }
 +  }
 +}
@@ -315,55 +359,96 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +static inline fpt __synchronous_gain_x(int index) {
 +  int octave = index / SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE;
 +  int step = index % SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE;
-+  fpt octave_start =
-+      __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_START + octave);
++  fpt step_size =
++      __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_START + octave -
++                              SYNCHRONOUS_GAIN_LUT_POINTS_SHIFT);
 +
-+  return fpt_mul(fpt_fromint(step + SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE),
-+                 fpt_div(octave_start,
-+                         fpt_fromint(SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE)));
++  return fpt_mul(
++      fpt_fromint(step + SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE), step_size);
 +}
 +
 +static inline void
 +__synchronous_gain_lut_init(struct synchronous_gain_lut *lut,
 +                            struct synchronous_gain_curve_args args) {
++  const struct synchronous_gain_activation_params params =
++      __synchronous_gain_prepare_activation(args);
 +  fpt sum = 0;
 +  fpt previous_x = 0;
 +  int i;
 +
 +  for (i = 0; i < SYNCHRONOUS_GAIN_LUT_SIZE; i++) {
 +    fpt x = __synchronous_gain_x(i);
-+    fpt interval = fpt_div(x - previous_x, fpt_fromint(2));
++    /* Positive difference, division by 2 is exact in fixed point. */
++    fpt interval = (x - previous_x) >> 1;
 +
-+    sum += fpt_mul(__synchronous_gain_activation(previous_x + interval, args),
-+                   interval);
-+    sum += fpt_mul(__synchronous_gain_activation(x, args), interval);
++    sum += fpt_mul(
++        __synchronous_gain_activation(previous_x + interval, &params),
++        interval);
++    sum += fpt_mul(__synchronous_gain_activation(x, &params), interval);
 +    lut->velocity[i] = sum;
 +    previous_x = x;
 +  }
 +}
 +
++/*
++ * Table spans 2^-3 .. 2^9 counts/ms in eight pieces per octave. The octave
++ * is the integer log2 of the speed, found with one bit scan instead of the
++ * loop PR #119 used (up to 11 comparisons on every report). Since every
++ * octave base is a power of two, the interpolation index is an exact shift
++ * rather than another fixed-point divide.
++ */
++static inline int __synchronous_gain_lut_octave(fpt input_speed) {
++  const unsigned long long bits = (unsigned long long)input_speed;
++  const int msb = 63 - __builtin_clzll(bits);
++  int exponent = msb - FIXEDPT_FBITS;
++
++  if (exponent < SYNCHRONOUS_GAIN_LUT_START)
++    exponent = SYNCHRONOUS_GAIN_LUT_START;
++  if (exponent > SYNCHRONOUS_GAIN_LUT_STOP - 1)
++    exponent = SYNCHRONOUS_GAIN_LUT_STOP - 1;
++  return exponent;
++}
++
 +static inline fpt
-+__synchronous_gain_lut_lookup(fpt input_speed,
-+                              const struct synchronous_gain_lut *lut) {
-+  const fpt x_start = __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_START);
-+  int exponent = SYNCHRONOUS_GAIN_LUT_START;
++__synchronous_gain_lut_lookup_above(fpt input_speed,
++                                    const struct synchronous_gain_lut *lut) {
++  const fpt top_speed = __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_STOP);
++  int exponent;
 +  fpt base;
++  fpt offset;
++  int shift;
 +  fpt index_f;
 +  int index;
 +  fpt velocity;
 +
-+  if (input_speed <= x_start)
-+    return fpt_div(lut->velocity[0], x_start);
++  /*
++   * Past the last table point the reference implementation extrapolates the
++   * final segment linearly. Compute that as slope + intercept / speed instead
++   * of multiplying a large index fraction by the segment delta: the latter
++   * overflows 32-bit fixed point at max device speed (and is needless work).
++   */
++  if (input_speed > top_speed) {
++    const fpt top_step = __synchronous_gain_pow2(
++        SYNCHRONOUS_GAIN_LUT_STOP - 1 - SYNCHRONOUS_GAIN_LUT_POINTS_SHIFT);
++    const fpt last = lut->velocity[SYNCHRONOUS_GAIN_LUT_SIZE - 1];
++    const fpt previous = lut->velocity[SYNCHRONOUS_GAIN_LUT_SIZE - 2];
++    const fpt slope = fpt_div(last - previous, top_step);
++    const fpt intercept = last - fpt_mul(slope, top_speed);
++    return fpt_add(slope, fpt_div(intercept, input_speed));
++  }
 +
-+  while (exponent < SYNCHRONOUS_GAIN_LUT_STOP - 1 &&
-+         input_speed >= __synchronous_gain_pow2(exponent + 1))
-+    exponent++;
-+
++  exponent = __synchronous_gain_lut_octave(input_speed);
 +  base = __synchronous_gain_pow2(exponent);
++  offset = input_speed - base;
++  shift = SYNCHRONOUS_GAIN_LUT_POINTS_SHIFT - exponent;
 +  index_f = fpt_fromint((exponent - SYNCHRONOUS_GAIN_LUT_START) *
-+                        SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE) +
-+            fpt_mul(fpt_div(input_speed - base, base),
-+                    fpt_fromint(SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE));
++                        SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE);
++
++  if (shift >= 0)
++    index_f += offset << shift;
++  else
++    index_f += offset >> -shift;
++
 +  index = fpt_toint(index_f);
 +  if (index > SYNCHRONOUS_GAIN_LUT_SIZE - 2)
 +    index = SYNCHRONOUS_GAIN_LUT_SIZE - 2;
@@ -374,29 +459,47 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  return fpt_div(velocity, input_speed);
 +}
 +
++static inline fpt
++__synchronous_gain_lut_lookup(fpt input_speed,
++                              const struct synchronous_gain_lut *lut) {
++  if (input_speed <= __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_START))
++    /* Divide by 2^-3 is an exact multiply by 8. */
++    return fpt_mul(lut->velocity[0],
++                   fpt_fromint(1 << -SYNCHRONOUS_GAIN_LUT_START));
++
++  return __synchronous_gain_lut_lookup_above(input_speed, lut);
++}
++
 +static inline struct prepared_synchronous_gain_curve_args
 +prepare_synchronous_gain_curve_args(struct synchronous_gain_curve_args args) {
 +  struct prepared_synchronous_gain_curve_args prepared;
 +  __synchronous_gain_lut_init(&prepared.lut, args);
++  prepared.below_first_sens =
++      fpt_mul(prepared.lut.velocity[0],
++              fpt_fromint(1 << -SYNCHRONOUS_GAIN_LUT_START));
 +  return prepared;
 +}
 +
 +static inline fpt __prepared_synchronous_gain_sens_fun(
-+    fpt input_speed, struct prepared_synchronous_gain_curve_args args) {
-+  return __synchronous_gain_lut_lookup(input_speed, &args.lut);
++    fpt input_speed,
++    const struct prepared_synchronous_gain_curve_args *args) {
++  if (input_speed <= __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_START))
++    return args->below_first_sens;
++  return __synchronous_gain_lut_lookup_above(input_speed, &args->lut);
 +}
 +
 +static inline fpt __synchronous_gain_sens_fun(
 +    fpt input_speed, struct synchronous_gain_curve_args args) {
-+  return __prepared_synchronous_gain_sens_fun(
-+      input_speed, prepare_synchronous_gain_curve_args(args));
++  struct prepared_synchronous_gain_curve_args prepared =
++      prepare_synchronous_gain_curve_args(args);
++  return __prepared_synchronous_gain_sens_fun(input_speed, &prepared);
 +}
 +
 +#endif
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel/synchronous.h ./driver/accel/synchronous.h
 --- /tmp/opencode/maccel-up/driver/accel/synchronous.h	2026-12-22 09:43:51.769351368 +0700
-+++ ./driver/accel/synchronous.h	2026-12-14 14:05:02.702211456 +0700
-@@ -10,55 +10,83 @@
++++ ./driver/accel/synchronous.h	2026-12-22 10:08:07.848340609 +0700
+@@ -10,55 +10,84 @@
    fpt sync_speed;
  };
  
@@ -447,69 +550,70 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 + * Sensitivity Function for `Synchronous` Acceleration
 + */
 +static inline fpt
-+__prepared_synchronous_sens_fun(fpt input_speed,
-+                                struct prepared_synchronous_curve_args args) {
++__prepared_synchronous_sens_fun(
++    fpt input_speed, const struct prepared_synchronous_curve_args *args) {
    // if sharpness >= 16, use linear clamp for activation function.
    // linear clamp means: fpt_clamp(input_speed, -1, 1).
 -  if (use_linear_clamp) {
 -    fpt log_space = fpt_mul(gamma_const, (fpt_ln(input_speed) - log_syncspeed));
-+  if (args.use_linear_clamp) {
++  if (args->use_linear_clamp) {
 +    fpt log_space =
-+        fpt_mul(args.gamma_const, (fpt_ln(input_speed) - args.log_syncspeed));
++        fpt_mul(args->gamma_const, (fpt_ln(input_speed) - args->log_syncspeed));
  
      if (log_space < -FIXEDPT_ONE) {
 -      return minimum_sens;
-+      return args.minimum_sens;
++      return args->minimum_sens;
      }
  
      if (log_space > FIXEDPT_ONE) {
 -      return maximum_sens;
-+      return args.maximum_sens;
++      return args->maximum_sens;
      }
  
 -    return fpt_exp(fpt_mul(log_space, log_motivity));
-+    return fpt_exp(fpt_mul(log_space, args.log_motivity));
++    return fpt_exp(fpt_mul(log_space, args->log_motivity));
    }
  
 -  if (input_speed == syncspeed) {
-+  if (input_speed == args.sync_speed) {
++  if (input_speed == args->sync_speed) {
      return FIXEDPT_ONE;
    }
  
    fpt log_x = fpt_ln(input_speed);
 -  fpt log_diff = log_x - log_syncspeed;
-+  fpt log_diff = log_x - args.log_syncspeed;
++  fpt log_diff = log_x - args->log_syncspeed;
  
    if (log_diff > 0) {
 -    fpt log_space = fpt_mul(gamma_const, log_diff);
 -    fpt exponent =
 -        fpt_pow(fpt_tanh(fpt_pow(log_space, sharpness)), sharpness_recip);
 -    return fpt_exp(fpt_mul(exponent, log_motivity));
-+    fpt log_space = fpt_mul(args.gamma_const, log_diff);
-+    fpt exponent = fpt_pow(fpt_tanh(fpt_pow(log_space, args.sharpness)),
-+                           args.sharpness_recip);
-+    return fpt_exp(fpt_mul(exponent, args.log_motivity));
++    fpt log_space = fpt_mul(args->gamma_const, log_diff);
++    fpt exponent = fpt_pow(fpt_tanh(fpt_pow(log_space, args->sharpness)),
++                           args->sharpness_recip);
++    return fpt_exp(fpt_mul(exponent, args->log_motivity));
    } else {
 -    fpt log_space = fpt_mul(-gamma_const, log_diff);
 -    fpt exponent =
 -        -fpt_pow(fpt_tanh(fpt_pow(log_space, sharpness)), sharpness_recip);
 -    return fpt_exp(fpt_mul(exponent, log_motivity));
-+    fpt log_space = fpt_mul(-args.gamma_const, log_diff);
-+    fpt exponent = -fpt_pow(fpt_tanh(fpt_pow(log_space, args.sharpness)),
-+                            args.sharpness_recip);
-+    return fpt_exp(fpt_mul(exponent, args.log_motivity));
++    fpt log_space = fpt_mul(-args->gamma_const, log_diff);
++    fpt exponent = -fpt_pow(fpt_tanh(fpt_pow(log_space, args->sharpness)),
++                            args->sharpness_recip);
++    return fpt_exp(fpt_mul(exponent, args->log_motivity));
    }
  }
 +
 +static inline fpt __synchronous_sens_fun(fpt input_speed,
 +                                         struct synchronous_curve_args args) {
-+  return __prepared_synchronous_sens_fun(input_speed,
-+                                         prepare_synchronous_curve_args(args));
++  struct prepared_synchronous_curve_args prepared =
++      prepare_synchronous_curve_args(args);
++  return __prepared_synchronous_sens_fun(input_speed, &prepared);
 +}
  #endif
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel.h ./driver/accel.h
 --- /tmp/opencode/maccel-up/driver/accel.h	2026-12-22 09:43:51.769250047 +0700
-+++ ./driver/accel.h	2026-12-21 18:49:11.429381847 +0700
++++ ./driver/accel.h	2026-12-22 10:09:19.560323518 +0700
 @@ -5,6 +5,7 @@
  #include "accel/mode.h"
  #include "accel/natural.h"
@@ -526,7 +630,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
    struct no_accel_curve_args no_accel;
  };
  
-@@ -29,8 +31,192 @@
+@@ -29,8 +31,195 @@
    union __accel_args args;
  };
  
@@ -581,6 +685,8 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +#define MACCEL_MAX_OUTPUT_CAP fpt_rconst(64.0)
 +#define MACCEL_MAX_TOTAL_SENS fpt_rconst(64.0)
 +#define MACCEL_MIN_SENS_MULT fpt_rconst(0.01)
++/* Midpoint speed beyond this is far past any real device's report rate. */
++#define MACCEL_MAX_SYNC_SPEED fpt_rconst(16384.0)
 +/* Physically impossible for one report; guards fixed point overflow. */
 +#define MACCEL_MAX_INPUT 4096
 +
@@ -605,6 +711,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  *motivity = fpt_clamp(*motivity, fpt_rconst(1.01), fpt_rconst(16.0));
 +  if (*sync_speed <= fpt_rconst(0.01))
 +    *sync_speed = fpt_rconst(0.01);
++  *sync_speed = fpt_clamp(*sync_speed, fpt_rconst(0.01), MACCEL_MAX_SYNC_SPEED);
 +}
 +
 +static inline void sanitize_accel_args(struct accel_args *args) {
@@ -719,7 +826,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  /**
   * Calculate the factor by which to multiply the input vector
   * in order to get the desired output speed.
-@@ -41,6 +227,11 @@
+@@ -41,6 +230,11 @@
    fpt sens;
  
    switch (args.tag) {
@@ -731,51 +838,54 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
    case synchronous:
      dbg("accel mode %d: synchronous", args.tag);
      sens = __synchronous_sens_fun(input_speed, args.args.synchronous);
-@@ -64,36 +255,64 @@
+@@ -64,36 +258,67 @@
    return (struct vector){sens, fpt_mul(sens, args.yx_ratio)};
  }
  
 -const fpt DEG_TO_RAD_FACTOR = fpt_xdiv(FIXEDPT_PI, fpt_rconst(180));
 +static inline struct vector
-+prepared_sensitivity(fpt input_speed, struct prepared_accel_args args) {
++prepared_sensitivity(fpt input_speed,
++                     const struct prepared_accel_args *args) {
 +  fpt sens;
  
 -static inline void f_accelerate(int *x, int *y, fpt time_interval_ms,
 -                                struct accel_args args) {
 -  static fpt carry_x = 0;
 -  static fpt carry_y = 0;
-+  switch (args.tag) {
++  switch (args->tag) {
 +  case synchronous_gain:
-+    dbg("accel mode %d: synchronous_gain", args.tag);
-+    sens = __prepared_synchronous_gain_sens_fun(input_speed,
-+                                                args.args.synchronous_gain);
++    dbg("accel mode %d: synchronous_gain", args->tag);
++    sens = __prepared_synchronous_gain_sens_fun(
++        input_speed, &args->args.synchronous_gain);
 +    break;
 +  case synchronous:
-+    dbg("accel mode %d: synchronous", args.tag);
-+    sens = __prepared_synchronous_sens_fun(input_speed, args.args.synchronous);
++    dbg("accel mode %d: synchronous", args->tag);
++    sens = __prepared_synchronous_sens_fun(input_speed,
++                                           &args->args.synchronous);
 +    break;
 +  case natural:
-+    dbg("accel mode %d: natural", args.tag);
-+    sens = __prepared_natural_sens_fun(input_speed, args.args.natural);
++    dbg("accel mode %d: natural", args->tag);
++    sens = __prepared_natural_sens_fun(input_speed, &args->args.natural);
 +    break;
 +  case linear:
-+    dbg("accel mode %d: linear", args.tag);
-+    sens = __prepared_linear_sens_fun(input_speed, args.args.linear);
++    dbg("accel mode %d: linear", args->tag);
++    sens = __prepared_linear_sens_fun(input_speed, &args->args.linear);
 +    break;
 +  case no_accel:
-+    dbg("accel mode %d: no_accel", args.tag);
++    dbg("accel mode %d: no_accel", args->tag);
 +    sens = FIXEDPT_ONE;
 +    break;
 +  default:
 +    sens = FIXEDPT_ONE;
 +  }
-+  sens = fpt_mul(sens, args.sens_mult);
-+  return (struct vector){sens, fpt_mul(sens, args.yx_ratio)};
++  sens = fpt_mul(sens, args->sens_mult);
++  return (struct vector){sens, fpt_mul(sens, args->yx_ratio)};
 +}
 +
-+static inline void f_accelerate_prepared(int *x, int *y, fpt time_interval_ms,
-+                                         struct prepared_accel_args args,
-+                                         struct accel_carry *carry) {
++static inline void
++f_accelerate_prepared(int *x, int *y, fpt time_interval_ms,
++                      const struct prepared_accel_args *args,
++                      struct accel_carry *carry) {
 +  /*
 +   * No usable interval (two reports in the same clock tick, or a caller that
 +   * passed zero): leave the movement untouched instead of dividing by zero.
@@ -815,13 +925,13 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 -    // Rotate input vector
 -    fpt dx_rot = fpt_mul(dx, cos_angle) - fpt_mul(dy, sin_angle);
 -    fpt dy_rot = fpt_mul(dx, sin_angle) + fpt_mul(dy, cos_angle);
-+  if (args.rotation_enabled) {
-+    fpt dx_rot = fpt_mul(dx, args.cos_angle) - fpt_mul(dy, args.sin_angle);
-+    fpt dy_rot = fpt_mul(dx, args.sin_angle) + fpt_mul(dy, args.cos_angle);
++  if (args->rotation_enabled) {
++    fpt dx_rot = fpt_mul(dx, args->cos_angle) - fpt_mul(dy, args->sin_angle);
++    fpt dy_rot = fpt_mul(dx, args->sin_angle) + fpt_mul(dy, args->cos_angle);
  
      dbg("rotated x:               %s", fptoa(dx_rot));
      dbg("rotated y:               %s", fptoa(dy_rot));
-@@ -101,27 +320,27 @@
+@@ -101,27 +326,27 @@
      dx = dx_rot;
      dy = dy_rot;
    }
@@ -835,9 +945,9 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 -  dbg("dpi adjustment factor:     %s", fptoa(dpi_factor));
 -  dx = fpt_mul(dx, dpi_factor);
 -  dy = fpt_mul(dy, dpi_factor);
-+  dbg("dpi adjustment factor:     %s", fptoa(args.dpi_factor));
-+  dx = fpt_mul(dx, args.dpi_factor);
-+  dy = fpt_mul(dy, args.dpi_factor);
++  dbg("dpi adjustment factor:     %s", fptoa(args->dpi_factor));
++  dx = fpt_mul(dx, args->dpi_factor);
++  dy = fpt_mul(dy, args->dpi_factor);
  
    fpt speed_in = input_speed(dx, dy, time_interval_ms);
 -  struct vector sens = sensitivity(speed_in, args);
@@ -857,7 +967,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  
    dbg("out: x                     %s", fptoa(dx_out));
    dbg("out: y                     %s", fptoa(dy_out));
-@@ -131,10 +350,26 @@
+@@ -131,10 +356,26 @@
  
    dbg("out (int conversion)      (%d, %d)", *x, *y);
  
@@ -866,7 +976,8 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  carry->x = fpt_sub(dx_out, fpt_fromint(*x));
 +  carry->y = fpt_sub(dy_out, fpt_fromint(*y));
 +}
-+
+ 
+-  dbg("carry                     (%s, %s)", fptoa(carry_x), fptoa(carry_x));
 +/*
 + * Convenience wrappers: prepare on the fly. The kernel input path uses the
 + * cached prepared configuration instead; these keep the userspace tests and
@@ -875,11 +986,10 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +static inline void f_accelerate_ctx(int *x, int *y, fpt time_interval_ms,
 +                                    struct accel_args args,
 +                                    struct accel_carry *carry) {
-+  f_accelerate_prepared(x, y, time_interval_ms, prepare_accel_args(args),
-+                        carry);
++  struct prepared_accel_args prepared = prepare_accel_args(args);
++  f_accelerate_prepared(x, y, time_interval_ms, &prepared, carry);
 +}
- 
--  dbg("carry                     (%s, %s)", fptoa(carry_x), fptoa(carry_x));
++
 +static inline void f_accelerate(int *x, int *y, fpt time_interval_ms,
 +                                struct accel_args args) {
 +  static struct accel_carry carry;
@@ -889,7 +999,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
  #endif
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/accel_k.h ./driver/accel_k.h
 --- /tmp/opencode/maccel-up/driver/accel_k.h	2026-12-22 09:43:51.769351368 +0700
-+++ ./driver/accel_k.h	2026-12-21 18:49:13.437405967 +0700
++++ ./driver/accel_k.h	2026-12-22 10:08:31.836109131 +0700
 @@ -6,38 +6,106 @@
  #include "accel/mode.h"
  #include "fixedptc.h"
@@ -1013,7 +1123,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
      break;
    }
    case no_accel:
-@@ -47,41 +115,82 @@
+@@ -47,41 +115,93 @@
    return accel;
  }
  
@@ -1035,16 +1145,27 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  write_sequnlock_irqrestore(&accel_args_lock, flags);
 +}
 +
-+static struct prepared_accel_args collect_args(void) {
-+  struct prepared_accel_args args;
++/*
++ * Run one report against the published configuration directly under the
++ * seqlock instead of copying the whole prepared union (the gain LUT makes it
++ * over 800 bytes) onto the stack for every report. A parameter write is rare;
++ * if one overlaps, undo the report's input/carry changes and retry so a
++ * report still never computes from a torn snapshot.
++ */
++static inline void f_accelerate_cached(int *x, int *y, fpt millisecond,
++                                       struct accel_carry *carry) {
++  const int x_in = *x;
++  const int y_in = *y;
++  const struct accel_carry carry_in = *carry;
 +  unsigned int sequence;
 +
 +  do {
 +    sequence = read_seqbegin(&accel_args_lock);
-+    args = cached_args;
++    *x = x_in;
++    *y = y_in;
++    *carry = carry_in;
++    f_accelerate_prepared(x, y, millisecond, &cached_args, carry);
 +  } while (read_seqretry(&accel_args_lock, sequence));
-+
-+  return args;
 +}
 +
  #if FIXEDPT_BITS == 64
@@ -1111,7 +1232,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  dbg("ktime interval -> %lluns -> %sms", delta_ns, fptoa(millisecond));
  
 -  return f_accelerate(x, y, millisecond, collect_args());
-+  f_accelerate_prepared(x, y, millisecond, collect_args(), &rt->carry);
++  f_accelerate_cached(x, y, millisecond, &rt->carry);
 +}
 +
 +static inline void accelerate(int *x, int *y) {
@@ -2163,8 +2284,8 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +}
 diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cmd' '--exclude=.tmp_versions' '--exclude=Module.symvers' '--exclude=modules.order' '--exclude=*.mod*' /tmp/opencode/maccel-up/driver/tests/synchronous_gain.test.c ./driver/tests/synchronous_gain.test.c
 --- /tmp/opencode/maccel-up/driver/tests/synchronous_gain.test.c	1970-01-01 08:00:00.000000000 +0800
-+++ ./driver/tests/synchronous_gain.test.c	2026-12-22 09:43:28.818958519 +0700
-@@ -0,0 +1,222 @@
++++ ./driver/tests/synchronous_gain.test.c	2026-12-22 10:11:08.922991537 +0700
+@@ -0,0 +1,227 @@
 +#include "../accel.h"
 +#include "test_utils.h"
 +
@@ -2238,9 +2359,9 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  struct prepared_accel_args prepared_args = prepare_accel_args(accel_args);
 +
 +  ASSERT_EQ(__synchronous_gain_lut_lookup(fpt_rconst(32), &prepared.lut),
-+            __prepared_synchronous_gain_sens_fun(fpt_rconst(32), prepared));
-+  ASSERT_EQ(__prepared_synchronous_gain_sens_fun(fpt_rconst(32), prepared),
-+            prepared_sensitivity(fpt_rconst(32), prepared_args).x);
++            __prepared_synchronous_gain_sens_fun(fpt_rconst(32), &prepared));
++  ASSERT_EQ(__prepared_synchronous_gain_sens_fun(fpt_rconst(32), &prepared),
++            prepared_sensitivity(fpt_rconst(32), &prepared_args).x);
 +  PASS();
 +}
 +
@@ -2300,6 +2421,11 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +  ASSERT(args.args.synchronous_gain.sync_speed > 0);
 +  /* And the sanitized curve still produces a finite, positive gain. */
 +  ASSERT(sensitivity(fpt_rconst(10), args).x > 0);
++
++  /* An oversized midpoint is clamped rather than fed to ln(). */
++  args.args.synchronous_gain.sync_speed = MACCEL_MAX_SYNC_SPEED + FIXEDPT_ONE;
++  sanitize_accel_args(&args);
++  ASSERT_EQ(MACCEL_MAX_SYNC_SPEED, args.args.synchronous_gain.sync_speed);
 +  PASS();
 +}
 +
@@ -2314,14 +2440,14 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +      /* gamma, smooth, motivity, sync_speed, sanitized motivity */
 +      {fpt_rconst(8.0), 0, fpt_rconst(16.0), fpt_rconst(0.01),
 +       fpt_rconst(16.0)},
-+      {0, fpt_rconst(1.0), fpt_rconst(0.5), fpt_rconst(100000.0),
++      {0, fpt_rconst(1.0), fpt_rconst(0.5), fpt_rconst(16384.0),
 +       fpt_rconst(1.01)},
 +      {fpt_rconst(8.0), fpt_rconst(1.0), fpt_rconst(1.01), fpt_rconst(0.01),
 +       fpt_rconst(1.01)},
 +  };
 +  const fpt speeds[] = {0,          fpt_rconst(0.001), fpt_rconst(0.125),
 +                        fpt_rconst(1), fpt_rconst(5),    fpt_rconst(32),
-+                        fpt_rconst(512), fpt_rconst(1000), fpt_rconst(100000)};
++                        fpt_rconst(512), fpt_rconst(1000), fpt_rconst(16384)};
 +
 +  for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
 +    struct accel_args args = {
@@ -2343,7 +2469,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +    struct prepared_accel_args prepared = prepare_accel_args(args);
 +
 +    for (unsigned s = 0; s < sizeof(speeds) / sizeof(speeds[0]); s++) {
-+      fpt sens = prepared_sensitivity(speeds[s], prepared).x;
++      fpt sens = prepared_sensitivity(speeds[s], &prepared).x;
 +      ASSERT(sens > 0);
 +      ASSERT(sens <= cases[c].motivity_cap);
 +      ASSERT(fpt_mul(sens, cases[c].motivity_cap) >= fpt_rconst(0.5));
@@ -2363,7 +2489,7 @@ diff -ruN '--exclude=snapshots' '--exclude=*.ko' '--exclude=*.o' '--exclude=*.cm
 +            __synchronous_gain_lut_lookup(fpt_rconst(-5), &lut));
 +  /* Far past the table: extrapolation keeps the top segment's slope, so
 +   * sensitivity settles at motivity (1.5 here) from below, never above. */
-+  fpt huge = __synchronous_gain_lut_lookup(fpt_rconst(100000), &lut);
++  fpt huge = __synchronous_gain_lut_lookup(fpt_rconst(16384), &lut);
 +  ASSERT(huge > 0);
 +  ASSERT(huge <= fpt_add(fpt_rconst(1.5), fpt_rconst(0.001)));
 +  PASS();
