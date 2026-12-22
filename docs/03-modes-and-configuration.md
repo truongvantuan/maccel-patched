@@ -35,6 +35,23 @@ feel; the user's tuned daily value is 0.65 (slightly slower/heavier than
 stock Windows at pointer speed 10, their preference). Measured check:
 `dx 40` in → 20.4 out at sens-mult 0.6.
 
+For the closer gain-mode fit, the reference is Raw Accel's published
+default Windows EPP velocity curve (input counts/ms → output velocity):
+`(1.505035, 0.85549892)`, `(4.375, 3.30972978)`,
+`(13.51, 15.17478447)`, `(140, 354.7026875)` (plus `(0,0)`, piecewise
+linear, last segment extrapolated). Its sensitivity `y/x` runs from 0.568
+at low speed to ~2.58 at high speed; earlier notes used a simplified ~2.2
+plateau. Exercising the exact fixed-point driver against those points
+showed the old gain fit had log-RMSE 0.078 in effective sensitivity. The
+closest fit found is **gamma 0.5, smooth 0.03, motivity 2.2,
+sync-speed 3.65, sens-mult 2.0** (log-RMSE 0.031 over 0.05–300 counts/ms,
+low-speed value 0.568, high-speed within ~1–2%). `smooth ≤ 0.03125` selects
+the linear-clamp branch, which avoids fixed-point `pow`/`tanh` drift seen
+at `smooth 0.05` (where driven fixed-point output diverged 26% at 10
+counts/ms despite a good floating-point fit). The remaining max ~15% error
+is at the sharp 2 counts/ms kink where the single S-curve cannot reproduce
+Windows' piecewise-linear velocity corner.
+
 ```bash
 maccel set mode linear
 maccel set all linear 0.15 0.0 3.9
@@ -83,18 +100,18 @@ command — omitting it leaves the previous mode active (this bit once during
 testing; `maccel get mode` always shows what's really running).
 
 **Windows-fitted gain tuning (now active for evaluation, 2026-12-22):**
-gamma 0.7, smooth 0.7, motivity 2.1, sync-speed 3, sens-mult 1.91 —
-numerically fitted to the same Windows target (log-RMSE 0.059 over
-0.1–150 counts/ms); live probe matched prediction (31.4 vs 31.9 avg).
-Gain mode at defaults feels slow because its low-speed factor is
-1/motivity (~0.67×) compounded through sens-mult and the 0.625 DPI factor;
-raise `sens-mult` to compensate. After the 2026-12-22 review the live
-profile was switched from the saved daily Linear profile to this fitted
-gain profile for a real-use experiment; the Linear snapshot is at
-`~/maccel-backups/20261222-101331-linear-pre-gain/` (see
+gamma 0.5, smooth 0.03, motivity 2.2, sync-speed 3.65, sens-mult 2.0 —
+fitted against the Raw Accel Windows EPP velocity points above (exact
+fixed-point log-RMSE 0.031 over 0.05–300 counts/ms; old 0.7/0.7/2.1/3.0
+fit was 0.078 and measured probe 31.4 vs 31.9 predicted). Gain mode at
+defaults feels slow because its low-speed factor is 1/motivity (~0.67×)
+compounded through sens-mult and the 0.625 DPI factor; raise `sens-mult` to
+compensate. The live profile was switched from the saved daily Linear
+profile to this fitted gain profile for a real-use experiment; the Linear
+snapshot is at `~/maccel-backups/20261222-101331-linear-pre-gain/` (see
 [08](08-rollback-and-troubleshooting.md)) and restores in one command.
 To match the old Linear low-speed feel instead of full Windows speed, scale
-`sens-mult` down to ≈1.36 (1.91 × 0.65/0.91).
+`sens-mult` down to ≈1.43 (2.0 × 0.65/0.91).
 
 **Sysfs-only path** (only needed with the old upstream 0.6.0 CLI; the
 `fedora/install.sh --with-cli` default now installs the gain-capable 0.7.0

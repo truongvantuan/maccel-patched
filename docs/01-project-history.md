@@ -216,3 +216,11 @@ Highlights:
   verified CLI reads/sysfs values and reset scripts. Installing the optimized
   module needs a user-run `sudo ./fedora/install.sh` because this session's
   sudo required a password.
+- Follow-up ("most like Windows"): fitted the exact fixed-point driver to
+  Raw Accel's default Windows EPP velocity points (1.505,0.8555),
+  (4.375,3.3097), (13.51,15.1748), (140,354.7027). The previous 0.7/0.7 fit
+  had log-RMSE 0.078; a floating-point fit at smooth 0.05 exposed a 26%
+  fixed-point tanh/pow drift in C, so the final fit uses the linear-clamp
+  branch: gamma 0.5, smooth 0.03, motivity 2.2, sync-speed 3.65, sens-mult
+  2.0 — exact fixed-point log-RMSE 0.031 over 0.05–300 c/ms. Applied live
+  (MODE=4), verified sysfs raw values and expected sensitivity table.

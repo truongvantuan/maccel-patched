@@ -188,6 +188,11 @@ sudo tee $P/MODE               <<< 4             # synchronous_gain
 sudo tee $P/MODE               <<< 0             # linear
 ```
 
+Current evaluation profile is fitted to Raw Accel's Windows EPP velocity
+points: `maccel set all synchronous-gain 0.5 0.03 2.2 3.65`, then
+`maccel set param sens-mult 2.0` at 1600 DPI. Exact fixed-point log-RMSE is
+0.031 over 0.05–300 counts/ms (see `docs/03-modes-and-configuration.md`).
+
 ## Build, install, uninstall
 
 ### Arch / CachyOS

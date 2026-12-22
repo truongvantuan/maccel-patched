@@ -11,7 +11,9 @@
 | Mode 4 ordinal | Appended as 4; 0–3 untouched | Matches PR #119's numbering, preserves saved profiles/reset scripts |
 | Mode 4 integration style | Port math, not merge PR | PR conflicts, assumes old charp params, untested install path; local port is clamped, seqlocked, live-verified |
 | CLI for mode 4 | PR-built 0.7.0 binary installed, and `fedora/install.sh --with-cli` now builds it by default; 0.6.0 backed up | Only CLI that can drive mode 4; sysfs names match this driver; `MACCEL_CLI_REF=main` remains an escape hatch |
-| Daily mouse profile | Saved Linear, sens-mult 0.65 (user-tuned); live switched to fitted Synchronous Gain on 2026-12-22 for experiment | User requested trying gain; Linear restored in one command from fresh backup `20261222-101331-linear-pre-gain` |
+| Daily mouse profile | Saved Linear, sens-mult 0.65 (user-tuned); live switched to Windows-EPP-fitted Synchronous Gain (0.5/0.03/2.2/3.65, sens-mult 2.0) on 2026-12-22 for experiment | User requested trying gain and closest Windows feel; Linear restored in one command from fresh backup `20261222-101331-linear-pre-gain` |
+| Windows EPP reference | Raw Accel default EPP velocity points: (1.505,0.8555), (4.375,3.3097), (13.51,15.1748), (140,354.7027) | Full reference beats simplified ~2.2 plateau assumption; exact fixed-point fit log-RMSE 0.031 over 0.05–300 c/ms |
+| Gain smooth parameter | Keep fit at `smooth ≤ 0.03125` (linear-clamp branch) | Avoids fixed-point `pow`/`tanh` precision drift at 0.05 that gave 26% error at 10 c/ms despite a good floating-point fit |
 | Prepared-config hot path | Read published config directly under seqlock with retry; const pointers | Avoids copying 824-byte union (gain LUT) per report; retry restores input/carry only if a sysfs write overlaps |
 | Gain LUT hot path | Bit-scan octave, shift index, cached low-speed value, slope+intercept high-speed branch | Removes loop and divide, avoids 32-bit intermediate overflow, keeps Raw Accel reference values within tolerance |
 | Sync-speed bounds | Capped at 16384 counts/ms | Keeps fixed-point ln/table safe in 64- and 32-bit builds; far above any mouse report rate |
