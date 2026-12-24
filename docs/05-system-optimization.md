@@ -120,3 +120,30 @@ koon kernel default, BORE active with no sched_ext daemon, tuned profile
 active, all sysctl values live, maccel loaded with the saved Linear profile
 restored by udev, 0 failed units, 0 pending updates, temperatures normal
 (CPU ~71 °C Tctl under desktop load, iGPU ~56 °C, NVMe ~52 °C).
+
+## 2026-12-24 audit addendum
+
+Current stage at audit time: Fedora 45 OS on koon
+`7.4.0-59.koon.hp.74d/e/f.fc46` kernels (running 74e), DKMS-built maccel on
+all three, BORE active, tuned `desktop-performance`, temps low
+(CPU ~40 °C idle), 0 failed units, 5 clean reboots that day (kernel
+testing; stress-ng coredumps from the same testing).
+
+### Findings and actions
+
+| # | Finding | Action |
+| --- | --- | --- |
+| 1 | NextDNS `auto-activate true` re-applied DNS every 10 s (10,893×): each reactivation flushed the systemd-resolved cache (10,929 flushes), defeating caching and churning D-Bus | **Fixed:** static NM DNS `127.0.0.1` + `::1` with `ignore-auto-dns yes` (Wi-Fi + wired), `auto-activate false` in `/etc/nextdns.conf` (backup `.bak-20261224`), `Restart=on-failure` drop-in. Verified: 0 new reactivations/flushes in 45 s, DNS healthy |
+| 2 | `/proc/pressure/io` ~80% “full” with idle disk (4 ms I/O in 10 s) | **Cleared as false positive:** live stacks show `drm_atomic_helper_wait_for_flip_done` (amdgpu) — PSI counts DRM vblank waits as I/O stalls. Diskstats cumulative util ~13%, btrfs device errors all 0, scrub clean. No change; use diskstats, not PSI io, on this iGPU |
+| 3 | 3× `AMD-Vi IO_PAGE_FAULT` (nvme0) this boot, no resets/timeouts | Monitor only — no iommu passthrough change without a symptom |
+| 4 | `threadirqs` in running cmdline | Traced to koon 7.4 embedded `CONFIG_CMDLINE="threadirqs"` (not grubby/tuned; cannot be unset by boot param). Left as kernel author's tuning; revisit only if IRQ latency is ever measured as a problem |
+| 5 | gnome-shell JS `INT64_MAX` warnings (201× from 15:22) + Helium SSL handshake spam (160×) | Both stopped 16:08:55 unactioned (Vitals extension is the prime suspect for the former — its storage/battery sensors read sentinel values on this desktop). Monitor; bisect extensions only if it recurs |
+| 6 | Journal 421 MB (spam-fed) | Vacuumed to 189 MB; permanent cap `SystemMaxUse=200M` (`/etc/systemd/journald.conf.d/20-size.conf`) |
+| 7 | Pending updates: kernel-tools/perf 7.3.10 | Applied; 0 pending afterwards |
+| 8 | No automated btrfs scrub schedule (scrubs were manual) | **Added** `btrfs-scrub.timer` (weekly Sun ~03:00, `Persistent=true`, idle I/O class) — first run 2026-12-27 |
+| 9 | maccel on current stage | DKMS green on 74d/74e/74f; live Linear (user sens-mult 0.62) probe-verified 21.45 vs ~21.8 predicted; gain tests 8/8 |
+
+Note: NextDNS privacy TTL settings in `/etc/nextdns.conf`
+(`cache-max-age 0s`, `max-ttl 5s`, `hardened-privacy false`) were left
+untouched — they are the user's chosen profile posture; only the
+activation loop was fixed.

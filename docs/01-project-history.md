@@ -232,3 +232,35 @@ Highlights:
   fixed-point effective sensitivity measured 1.0001 across 0.005–1000
   counts/ms, matching Windows acceleration-off. All alternatives documented
   in [03](03-modes-and-configuration.md).
+- Later user adjustments (2026-12-22/24): live profile settled back to
+  daily Linear with sens-mult 0.62 (user-tuned); gain parameters returned
+  to defaults. The rollback snapshot remains the fallback reference.
+
+### Phase 8 — System-stage re-audit on the FC46 koon kernels (2026-12-24)
+
+Goal: re-analyze logs + system state on the *current* stage (Fedora 45 OS
+booting koon `7.4.0-59` fc46 kernels 74d/74e/74f), fix real issues, and
+adapt optimizations. Full detail in
+[05-system-optimization.md](05-system-optimization.md#2026-12-24-audit-addendum).
+
+- Kernel: `threadirqs` found embedded in the koon 7.4 build
+  (`CONFIG_CMDLINE="threadirqs"`) — not from grubby/tuned; left as the
+  kernel author's choice and documented. DKMS covers all three installed
+  kernels; module `0.6.0-fedora` live, Linear profile verified by uinput
+  probe (21.45 avg vs ~21.8 predicted at sens-mult 0.62).
+- **NextDNS loop fixed:** `auto-activate true` re-applied system DNS every
+  10 s (10,893 reactivations; each flushed the systemd-resolved cache).
+  Now: NM carries static DNS `127.0.0.1`/`::1` (`ignore-auto-dns yes`) on
+  Wi-Fi + wired, `auto-activate false`, `Restart=on-failure` drop-in.
+  Verified: zero new reactivations/flushes in 45 s, `dig` healthy.
+- I/O PSI investigated and **cleared**: ~80% "io full" with an idle disk
+  is amdgpu flip-done vblank waits (`drm_atomic_helper_wait_for_flip_done`
+  stacks) misattributed by PSI — diskstats show ~13% cumulative util,
+  btrfs device stats all zero errors, scrub clean. No IOMMU/NVMe change
+  warranted (3 AMD-Vi faults/boot, no resets; monitor only).
+- Applied pending updates (kernel-tools/perf 7.3.10); journal vacuumed
+  421 MB → 189 MB and capped (`SystemMaxUse=200M` drop-in).
+- Added weekly **btrfs scrub timer** (Sun ~03:00, persistent, idle I/O).
+- gnome-shell `INT64_MAX` JS warnings (201×, Vitals extension suspected)
+  and Helium SSL-spam (160×) both stopped at 16:08:55 unactioned —
+  monitored, no change. Driver gain tests re-verified 8/8.
