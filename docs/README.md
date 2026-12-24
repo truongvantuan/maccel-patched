@@ -49,11 +49,10 @@ pointer is a real risk.
 
 **State as of 2026-12-24.**
 
-- All commits on `main` are pushed to `origin/main` (12 commits).
-- Driver tests: **64/64 pass** (64-bit full suite; gain and magnitude suites
+- All commits on `main` are pushed to `origin/main`.
+- Driver tests: **66/66 pass** (64-bit full suite; gain and magnitude suites
   also green at `FIXEDPT_BITS=32`). Existing mode 0–3 snapshot outputs
-  unchanged by the mode-4 integration and by the 2026-12-24 hot-path
-  optimization.
+  unchanged by the mode-4 integration and by the 2026-12-24 optimizations.
 - Live mouse: daily **Linear** profile restored after the gain experiments
   (accel 0.15, offset 0, output-cap 3.9, sens-mult 0.62, 1600 DPI); gain
   parameters at defaults. Synchronous Gain (mode 4) remains available; the
@@ -65,9 +64,14 @@ pointer is a real risk.
   `math.h` `maccel_sqrt()` seeds Newton from the integer log2 (6 divides
   instead of ~20) and `magnitude()` short-circuits single-axis frames;
   `accel_k.h` replaces the per-report 128-bit ns→ms divide with the exact
-  64-bit constant multiply/shift. Kernel build warning-free (also
-  `-Wall -Wextra`); new `magnitude_tests` suite (4 tests); profile verified
-  byte-identical after DKMS reload across all three koon 7.4 kernels.
+  64-bit constant multiply/shift. Stability pass: `/dev/maccel` read honors
+  size/offset/EOF with checked init errors; last-speed reporting is
+  atomic64; param writes + snapshot refresh serialized by a mutex; gain
+  above-table extrapolation precomputed; `fedora/install.sh` pipefail bug
+  fixed so the rebuilt module actually reloads and builds all headers-present
+  kernels. Kernel build warning-free (also `-Wall -Wextra`); **66 tests**;
+  profile verified byte-identical after DKMS reload across all three koon
+  7.4 kernels.
 - Earlier 2026-12-22 source work (`39ccfdf`, `f51d82d`, `1f37c16`):
   prepared-config hot path reads directly under the seqlock instead of
   copying the 824-byte union per report; gain lookup uses bit-scan octave +
@@ -107,8 +111,8 @@ pointer is a real risk.
 | --- | --- |
 | Stock 0.6.0 multi-mouse bug | Reproduced (solo mean 47.65 vs interleaved 56.40 counts); patched build identical (20.40 / 20.40) |
 | Parameter parsing | Was ~8× `atofp()` per report; now parsed once on write, hot path = 0 parses |
-| Per-report cost (Linear) | ~260 ns (0.6.0) → 164 ns (prepared) → **55 ns** after 2026-12-24 sqrt/interval optimization (~79% less than 0.6.0) |
-| Per-report cost (Gain) | Prepared LUT **65 ns** after 2026-12-24 optimization (was 166 ns); kernel path no longer copies 824-byte prepared union |
+| Per-report cost (Linear, prepared) | ~260 ns (0.6.0) → 164 ns (prepared) → **55–57 ns** after 2026-12-24 sqrt/interval optimization (~78% less than 0.6.0) |
+| Per-report cost (Gain, prepared) | Prepared LUT **65–66 ns** after 2026-12-24 optimization (was 166 ns); high-speed extrapolation line precomputed; kernel path no longer copies 824-byte prepared union |
 | Panic risk | Saturating division + dt guards; 200k-report stress bounded, no oops |
 | New mode (Synchronous Gain) | Integrated, live-verified (probe avg matched prediction), extreme-value tested, optimized on 2026-12-22/24 |
 | Mouse feel | Daily profile is Linear (sens-mult 0.62 at 1600 DPI); Synchronous Gain mode 4 integrated as an alternative with flat-1:1 and Windows-EPP fits documented |

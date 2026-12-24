@@ -6,7 +6,7 @@ test record.
 ## Userspace test suites (`make -C driver test`)
 
 Greatest-based suites over the same headers the kernel module compiles.
-**64 tests total, all passing** at the last full run (64-bit), with the gain
+**66 tests total, all passing** at the last full run (64-bit), with the gain
 and magnitude suites also green at `-DFIXEDPT_BITS=32`:
 
 | Suite | Tests | Covers |
@@ -17,9 +17,9 @@ and magnitude suites also green at `-DFIXEDPT_BITS=32`:
 | `fp_to_str` | 4 | Fixed-point → string |
 | (guard suite) | 5 | Division guards |
 | `input_speed_snapshots` | 8 | Speed computation snapshots |
-| `magnitude_tests` | 4 | Single-axis exact magnitude (sign-symmetric), Pythagoras diagonals (3-4-5 etc.), sqrt edge cases and square-rounding bound |
+| `magnitude_tests` | 5 | Single-axis exact magnitude (sign-symmetric), Pythagoras diagonals (3-4-5 etc.), sqrt edge cases and square-rounding bound, differential `maccel_sqrt` vs `fpt_sqrt` within 2 ulp over 3,000 pseudo-random values |
 | `stability` | 9 | Per-device isolation, zero/negative interval, DPI 0, cap < 1, negative accel, zero sens, huge input, bounded sensitivity |
-| `synchronous_gain_tests` | 8 | Ordinal preservation (0–3 unchanged, gain = 4), Raw Accel reference values, below-first-point clamp, prepared==LUT path, gain≠legacy synchronous separation, invalid-param sanitization (incl. sync-speed upper clamp), extreme-param boundedness, edge speeds (0/negative/16384, high-speed extrapolation) |
+| `synchronous_gain_tests` | 9 | Ordinal preservation (0–3 unchanged, gain = 4), Raw Accel reference values, below-first-point clamp, prepared==LUT path, prepared high-speed extrapolation equality (0.125/512/1024/100000), gain≠legacy synchronous separation, invalid-param sanitization (incl. sync-speed upper clamp), extreme-param boundedness, edge speeds (0/negative/16384, high-speed extrapolation) |
 
 Notes:
 
@@ -43,6 +43,16 @@ Notes:
 - `make -C driver build DRIVER_CFLAGS='-DFIXEDPT_BITS=64 -O3 -march=native'`
   on the running 7.4 koon kernel: clean compile, no warnings/errors (also
   clean with `-Wall -Wextra`).
+- Stability pass 2026-12-24 (see `docs/02`): 66/66 tests at 64-bit after
+  adding the above-table prepared extrapolation test and the sqrt
+  differential test; live `/dev/maccel` pread verified for sizes 1–8,
+  offsets 0–8, size 0 and EOF; 200-iteration concurrent sysfs write stress
+  left the profile identical with no kernel warnings; DKMS install verified
+  to actually reload the new module (loaded build-id == on-disk build-id)
+  and installed for all three koon 7.4 kernels; two-mouse isolation
+  (solo 21.10 / interleaved 21.05 mean), buttons PASS, temp MODE=4 probe
+  worked (8.73 avg) and profile restored identical; bench unchanged within
+  noise (Linear prepared 57.2 ns, gain prepared 66.0 ns).
 
 ## Live-kernel tests (real input handler)
 

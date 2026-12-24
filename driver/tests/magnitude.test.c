@@ -70,11 +70,29 @@ TEST sqrt_handles_edges(void) {
   PASS();
 }
 
+TEST sqrt_matches_reference_within_two_ulp(void) {
+  unsigned long long state = 0x123456789abcdefULL;
+  const unsigned long long spans[] = {1ULL << 20, 1ULL << 40, 1ULL << 60};
+
+  for (int i = 0; i < 3000; i++) {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    const unsigned long long span = spans[i % 3];
+    fpt A = (fpt)((state % span) + 16);
+    fpt reference = fpt_sqrt(A);
+    fpt got = maccel_sqrt(A);
+    fpt diff = got > reference ? got - reference : reference - got;
+
+    ASSERT(diff <= 2);
+  }
+  PASS();
+}
+
 SUITE(magnitude_tests) {
   RUN_TEST(axis_aligned_magnitude_is_exact);
   RUN_TEST(diagonal_magnitude_matches_pythagoras);
   RUN_TEST(diagonal_magnitude_is_sign_independent);
   RUN_TEST(sqrt_handles_edges);
+  RUN_TEST(sqrt_matches_reference_within_two_ulp);
 }
 
 GREATEST_MAIN_DEFS();

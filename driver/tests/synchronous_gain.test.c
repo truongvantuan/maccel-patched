@@ -77,6 +77,19 @@ TEST prepared_path_matches_lut(void) {
   PASS();
 }
 
+TEST prepared_high_speed_extrapolation_matches_lut(void) {
+  struct prepared_synchronous_gain_curve_args prepared =
+      prepare_synchronous_gain_curve_args(gain_test_args());
+  const fpt speeds[] = {fpt_rconst(0.125), fpt_rconst(512),
+                        fpt_rconst(1024),  fpt_rconst(100000)};
+
+  for (unsigned i = 0; i < sizeof(speeds) / sizeof(speeds[0]); i++) {
+    ASSERT_EQ(__synchronous_gain_lut_lookup(speeds[i], &prepared.lut),
+              __prepared_synchronous_gain_sens_fun(speeds[i], &prepared));
+  }
+  PASS();
+}
+
 TEST is_a_separate_acceleration_mode(void) {
   struct accel_args gain_args = {
       .sens_mult = FIXEDPT_ONE,
@@ -212,6 +225,7 @@ SUITE(synchronous_gain_tests) {
   RUN_TEST(matches_raw_accel_reference);
   RUN_TEST(clamps_sensitivity_below_first_point);
   RUN_TEST(prepared_path_matches_lut);
+  RUN_TEST(prepared_high_speed_extrapolation_matches_lut);
   RUN_TEST(is_a_separate_acceleration_mode);
   RUN_TEST(invalid_params_are_sanitized);
   RUN_TEST(extreme_params_stay_bounded);

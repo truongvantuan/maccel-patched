@@ -5,6 +5,7 @@
 #include "fixedptc.h"
 #include <linux/kernel.h>
 #include <linux/moduleparam.h>
+#include <linux/mutex.h>
 #include <linux/string.h>
 #include <linux/sysfs.h>
 #include <linux/types.h>
@@ -13,6 +14,14 @@
 
 /* Defined in accel_k.h; every accepted write republishes the prepared config. */
 static void refresh_cached_args(void);
+
+/*
+ * Serialise parameter writes with the snapshot refresh that reads all
+ * parameters. Without it, two concurrent sysfs writes could each prepare a
+ * mixed snapshot and publish them out of order (the seqlock only protects
+ * readers against torn publication, not writers against stale prepares).
+ */
+static DEFINE_MUTEX(maccel_param_lock);
 
 /*
  * Parameters are fixed point numbers stored in the kernel, not strings.
@@ -82,7 +91,7 @@ static int parse_fpt(const char *s, fpt *out) {
     }
   }
 
-  if (digits == 0)
+  if (digits == 0 || (fractional && fraction_digits == 0))
     return -EINVAL;
 
   fpt parsed;
@@ -111,13 +120,15 @@ static int maccel_fpt_set(const char *val, const struct kernel_param *kp) {
   if (error)
     return error;
 
-  *(fpt *)kp->arg = parsed;
+  mutex_lock(&maccel_param_lock);
+  WRITE_ONCE(*(fpt *)kp->arg, parsed);
   refresh_cached_args();
+  mutex_unlock(&maccel_param_lock);
   return 0;
 }
 
 static int maccel_fpt_get(char *buffer, const struct kernel_param *kp) {
-  return sysfs_emit(buffer, "%lld\n", (long long)*(fpt *)kp->arg);
+  return sysfs_emit(buffer, "%lld\n", (long long)READ_ONCE(*(fpt *)kp->arg));
 }
 
 #define FPT_PARAM(param, default_value, desc)                                  \
@@ -183,13 +194,16 @@ static int maccel_mode_set(const char *val, const struct kernel_param *kp) {
   if (mode > synchronous_gain)
     return -EINVAL;
 
-  *(unsigned char *)kp->arg = (unsigned char)mode;
+  mutex_lock(&maccel_param_lock);
+  WRITE_ONCE(*(unsigned char *)kp->arg, (unsigned char)mode);
   refresh_cached_args();
+  mutex_unlock(&maccel_param_lock);
   return 0;
 }
 
 static int maccel_mode_get(char *buffer, const struct kernel_param *kp) {
-  return sysfs_emit(buffer, "%u\n", (unsigned int)*(unsigned char *)kp->arg);
+  return sysfs_emit(buffer, "%u\n",
+                    (unsigned int)READ_ONCE(*(unsigned char *)kp->arg));
 }
 
 static const struct kernel_param_ops maccel_mode_ops = {

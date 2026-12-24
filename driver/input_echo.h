@@ -36,31 +36,49 @@ static void fpt_to_int_be_bytes(fpt num, char bytes[sizeof(fpt)]) {
 #endif
 }
 
-static ssize_t read(struct file *f, char __user *user_buffer, size_t size,
-                    loff_t *offset) {
-  dbg("echoing speed to userspace: %s", fptoa(LAST_INPUT_MOUSE_SPEED));
+/*
+ * Respect the caller's buffer size and file offset: a short read may request
+ * only 1..7 of the fixed-point bytes, and sequential reads must continue from
+ * where the previous one stopped (the TUI reads an 8-byte speed sample).
+ */
+static ssize_t maccel_read(struct file *f, char __user *user_buffer, size_t size,
+                           loff_t *offset) {
+  (void)f;
+  const fpt speed = maccel_get_last_speed();
+
+  dbg("echoing speed to userspace: %s", fptoa(speed));
+
+  if (*offset < 0)
+    return -EINVAL;
+  if (size == 0 || (size_t)*offset >= sizeof(fpt))
+    return 0;
 
   char be_bytes_for_int[sizeof(fpt)] = {0};
-  fpt_to_int_be_bytes(LAST_INPUT_MOUSE_SPEED, be_bytes_for_int);
+  fpt_to_int_be_bytes(speed, be_bytes_for_int);
 
-  int err =
-      copy_to_user(user_buffer, be_bytes_for_int, sizeof(be_bytes_for_int));
-  if (err)
+  const size_t remaining = sizeof(be_bytes_for_int) - (size_t)*offset;
+  const size_t to_copy = size < remaining ? size : remaining;
+
+  if (copy_to_user(user_buffer, be_bytes_for_int + *offset, to_copy))
     return -EFAULT;
 
-  return sizeof(be_bytes_for_int);
+  *offset += to_copy;
+  return to_copy;
 }
 
-struct file_operations fops = {.owner = THIS_MODULE, .read = read};
+static const struct file_operations fops = {.owner = THIS_MODULE,
+                                            .read = maccel_read};
 
 int create_char_device(void) {
   int err;
   err = alloc_chrdev_region(&device_number, 0, 1, "maccel");
   if (err)
-    return -EIO;
+    return err;
 
   cdev_init(&device, &fops);
-  cdev_add(&device, device_number, 1);
+  err = cdev_add(&device, device_number, 1);
+  if (err)
+    goto err_unregister_region;
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0))
   device_class = class_create(THIS_MODULE, "maccel");
@@ -70,17 +88,26 @@ int create_char_device(void) {
 #endif
 
   if (IS_ERR(device_class)) {
-    goto err_free_cdev;
+    err = PTR_ERR(device_class);
+    goto err_cdev_del;
   }
 
-  device_create(device_class, NULL, device_number, NULL, "maccel");
+  struct device *dev =
+      device_create(device_class, NULL, device_number, NULL, "maccel");
+  if (IS_ERR(dev)) {
+    err = PTR_ERR(dev);
+    goto err_class_destroy;
+  }
 
   return 0;
 
-err_free_cdev:
+err_class_destroy:
+  class_destroy(device_class);
+err_cdev_del:
   cdev_del(&device);
+err_unregister_region:
   unregister_chrdev_region(device_number, 1);
-  return -EIO;
+  return err;
 }
 
 void destroy_char_device(void) {

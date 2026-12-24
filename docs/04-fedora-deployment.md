@@ -33,15 +33,21 @@ cd ~/Github/maccel-patched
 
 Then: `sudo usermod -aG maccel "$USER"` and re-login / `newgrp maccel`.
 
-For other installed kernels with headers present:
+For other installed kernels with headers present, the installer now also
+runs a best-effort `dkms install ... --force` loop and prints
+`installed for <kernel>` (warnings instead of aborting if one fails).
+Manual equivalent:
 
 ```bash
 sudo dkms install maccel/0.6.0.1 -k <kernelver> --force
 ```
 
-(as of 2026-12-22: installed for the running koon kernel and both other
-koon kernels; the official 7.3.8 kernel has no headers in the repos
-anymore, so a rebuild there waits for headers to return.)
+As of 2026-12-24: installed for all three koon 7.4 kernels
+(74d/74e/74f, all with headers). `fedora/install.sh` also now actually
+reloads an already-loaded module (the earlier `lsmod | grep -q` under
+`pipefail` could skip `modprobe -r` and leave the old build running until
+reboot); after installing, the loaded module build-id matches the on-disk
+one.
 
 ## Build flags
 

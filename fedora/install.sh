@@ -52,6 +52,19 @@ dkms remove maccel/0.6.0.1 --all >/dev/null 2>&1 || true
 dkms add maccel/0.6.0.1
 dkms build maccel/0.6.0.1 -k "${kver}"
 dkms install maccel/0.6.0.1 -k "${kver}" --force
+# Keep the module available for other installed kernels that have headers
+# (best effort: an old/mismatched kernel tree must not fail the install).
+for build_dir in /lib/modules/*/build; do
+  [[ -d "${build_dir}" ]] || continue
+  other=${build_dir%/build}
+  other=${other##*/}
+  [[ "${other}" == "${kver}" ]] && continue
+  if dkms install maccel/0.6.0.1 -k "${other}" --force >/dev/null 2>&1; then
+    echo "installed for ${other}"
+  else
+    echo "warning: could not build for ${other} (check its kernel headers)" >&2
+  fi
+done
 systemctl enable --now dkms.service >/dev/null 2>&1 || true
 
 echo "== udev, group, autoload"
@@ -65,7 +78,7 @@ systemd-sysusers /usr/lib/sysusers.d/maccel.conf >/dev/null 2>&1 || true
 udevadm control --reload
 
 echo "== load"
-if lsmod | grep -q '^maccel '; then
+if [ -d /sys/module/maccel ]; then
   if ! modprobe -r maccel; then
     echo "error: could not unload the running maccel module." >&2
     echo "       Close the TUI (it holds /dev/maccel) and rerun." >&2
@@ -103,7 +116,7 @@ echo
 echo "== Secure Boot"
 if command -v mokutil >/dev/null 2>&1; then
   mokutil --sb-state 2>&1 || true
-  if mokutil --sb-state 2>/dev/null | grep -q "SecureBoot enabled"; then
+  if mokutil --sb-state 2>/dev/null | grep "SecureBoot enabled" >/dev/null; then
     echo
     echo "Secure Boot is ON: this unsigned module will not load until you sign"
     echo "it. See fedora/README.md (Signing) or run fedora/sign-module.sh."

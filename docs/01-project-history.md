@@ -298,3 +298,33 @@ Focused on the driver source against Fedora 45 + koon `7.4.0-59` fc46:
   isolation test solo/interleaved 21.10/21.05, buttons PASS; temporary
   MODE=4 probe worked (8.73 avg), MODE restored to 0 and profile verified
   identical.
+
+### Phase 10 — Stability hardening & installer fix (2026-12-24)
+
+- `input_echo.h`: `/dev/maccel` read now honors buffer size and offset
+  (short reads, sequential EOF, negative offset rejected); previously it
+  always copied `sizeof(fpt)` bytes regardless, risking a user-buffer
+  overrun. `cdev_add()`/`device_create()` results checked with correct
+  unwind. Live pread test passed for sizes 1–8, offsets 0–8, size 0, EOF.
+- `speed.h` / `input_echo.h`: last-speed reporting is race-free — an
+  `atomic64_t` in the kernel (`maccel_set_last_speed` /
+  `maccel_get_last_speed`), plain variable in userspace tests.
+- `params.h`: parameter writes + snapshot refresh serialized under
+  `maccel_param_lock` (concurrent sysfs writers can no longer publish stale
+  snapshots); `WRITE_ONCE`/`READ_ONCE` on params and rotation flag;
+  `parse_fpt` rejects a trailing `1.` with no digits. Live 2×200 concurrent
+  sysfs write stress left the profile identical.
+- `synchronous_gain.h`: above-table (speed > 512 c/ms) slope/intercept are
+  precomputed in the prepared args instead of two divides per report;
+  generic lookup unchanged for tests.
+- `fedora/install.sh` bug fixed: `lsmod | grep -q` under `pipefail` caused
+  SIGPIPE and skipped `modprobe -r`, so a rebuilt module stayed unloaded
+  until reboot. Replaced with `/sys/module/maccel` check; added best-effort
+  DKMS builds for other installed kernels with headers. Verified loaded
+  build-id now equals on-disk build-id and all three koon 7.4 kernels have
+  the module.
+- Tests grew to **66/66** (magnitude differential 3,000 values vs
+  `fpt_sqrt` within 2 ulp; gain prepared high-speed extrapolation equality);
+  kernel build clean with `-Wall -Wextra`; bench unchanged within noise
+  (Linear prepared 57.2 ns, gain 66.0 ns); live probe 21.47, gain probe
+  8.73, isolation + buttons PASS, profile byte-identical throughout.

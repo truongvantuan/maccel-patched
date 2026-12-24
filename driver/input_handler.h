@@ -12,7 +12,7 @@
 #endif
 
 static inline bool rotation_is_enabled(void) {
-  return maccel_ANGLE_ROTATION != 0;
+  return READ_ONCE(maccel_ANGLE_ROTATION) != 0;
 }
 
 /*

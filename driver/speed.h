@@ -6,10 +6,25 @@
 #include "math.h"
 
 /**
- * Track this to enable the UI to show the last noted
- * input counts/ms (speed).
+ * Track this to enable the UI to show the last noted input counts/ms
+ * (speed). In the kernel it is read from the char device on another CPU
+ * while reports update it, so use an atomic; userspace tests build without
+ * kernel atomics.
  */
+#ifdef __KERNEL__
+#include <linux/atomic.h>
+static atomic64_t LAST_INPUT_MOUSE_SPEED = ATOMIC64_INIT(0);
+#define maccel_set_last_speed(v)                                               \
+  atomic64_set(&LAST_INPUT_MOUSE_SPEED, (s64)(v))
+#define maccel_get_last_speed() ((fpt)atomic64_read(&LAST_INPUT_MOUSE_SPEED))
+#else
 static fpt LAST_INPUT_MOUSE_SPEED = 0;
+#define maccel_set_last_speed(v)                                               \
+  do {                                                                         \
+    LAST_INPUT_MOUSE_SPEED = (v);                                              \
+  } while (0)
+#define maccel_get_last_speed() (LAST_INPUT_MOUSE_SPEED)
+#endif
 
 /*
  * Fastest speed any real pointing device produces is on the order of a few
@@ -21,7 +36,7 @@ static fpt LAST_INPUT_MOUSE_SPEED = 0;
 
 static inline fpt input_speed(fpt dx, fpt dy, fpt time_ms) {
   if (time_ms <= 0) {
-    LAST_INPUT_MOUSE_SPEED = 0;
+    maccel_set_last_speed(0);
     return 0;
   }
 
@@ -29,7 +44,7 @@ static inline fpt input_speed(fpt dx, fpt dy, fpt time_ms) {
 
   if (distance == -1) {
     dbg("distance calculation failed: t = %s", fptoa(time_ms));
-    LAST_INPUT_MOUSE_SPEED = 0;
+    maccel_set_last_speed(0);
     return 0;
   }
 
@@ -40,7 +55,7 @@ static inline fpt input_speed(fpt dx, fpt dy, fpt time_ms) {
     speed = 0;
   if (speed > MACCEL_MAX_INPUT_SPEED)
     speed = MACCEL_MAX_INPUT_SPEED;
-  LAST_INPUT_MOUSE_SPEED = speed;
+  maccel_set_last_speed(speed);
 
   dbg("time interval              %s", fptoa(time_ms));
   dbg("speed (in)                 %s", fptoa(speed));

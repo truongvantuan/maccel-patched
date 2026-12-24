@@ -144,6 +144,42 @@ synchronous_gain prepared 165.6 → 64.5 ns, natural 196.5 → 96.4 ns,
 synchronous 340.0 → 231.6 ns, Linear 40×0 unprepared 221.8 → 47.0 ns.
 At 1000 Hz the prepared Linear path is ~0.005% of one core.
 
+## Stability hardening pass (2026-12-24)
+
+- **`/dev/maccel` read semantics (`input_echo.h`).** `maccel_read()` now
+  respects the caller's buffer size and file offset: short reads copy only
+  the requested bytes, sequential reads advance to EOF after 8 bytes, and a
+  negative offset returns `-EINVAL`. Previously it ignored both and always
+  copied `sizeof(fpt)` bytes (8), which could overrun a small user buffer.
+  `create_char_device()` also checks `cdev_add()`/`device_create()` errors
+  and unwinds cleanly instead of ignoring them.
+- **No more global speed data race (`speed.h`, `input_echo.h`).** The last
+  input speed reported to userspace was a plain module-global `fpt` written
+  from report context on any CPU and read by the char device. In the kernel
+  it is now an `atomic64_t` accessed through `maccel_set_last_speed()` /
+  `maccel_get_last_speed()`; userspace tests keep the plain variable behind
+  the same macros.
+- **Serialized parameter updates (`params.h`).** A `maccel_param_lock`
+  mutex now covers the parameter write plus `refresh_cached_args()`. Before,
+  the refresh parsed and prepared all parameters *before* taking the seqlock
+  write lock, so two concurrent sysfs writers could publish overlapping
+  snapshots out of order. `WRITE_ONCE`/`READ_ONCE` are used on the parameter
+  values and `rotation_is_enabled()` reads the angle with `READ_ONCE`.
+  `parse_fpt()` now also rejects a trailing decimal point with no digits.
+- **Precomputed gain extrapolation (`synchronous_gain.h`).** The two
+  fixed-point divides that built the above-table line (`slope`, `intercept`)
+  were moved from the per-report lookup into the prepared configuration
+  (`prepare_synchronous_gain_curve_args`). The generic
+  `__synchronous_gain_lut_lookup()` used by tests computes the same line on
+  demand, so results stay bit-identical.
+- **Installer fixes (`fedora/install.sh`).** Under `set -o pipefail`,
+  `lsmod | grep -q '^maccel '` made the pipeline fail with SIGPIPE from
+  `grep -q`, so the script skipped `modprobe -r` and `modprobe maccel` was a
+  no-op — an updated module on disk was not loaded until reboot. Replaced
+  with a `/sys/module/maccel` directory check (and de-flaked the `mokutil`
+  pipeline the same way). The script now also best-effort builds the module
+  for other installed kernels that have headers.
+
 ## Persistence chain (why settings survive reboot)
 
 1. CLI `set` writes sysfs **and** a reset script

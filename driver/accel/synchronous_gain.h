@@ -40,6 +40,9 @@ struct prepared_synchronous_gain_curve_args {
   struct synchronous_gain_lut lut;
   /* Constant result for input_speed <= first table point (no divide). */
   fpt below_first_sens;
+  /* Precomputed linear extrapolation above the top table point. */
+  fpt top_slope;
+  fpt top_intercept;
 };
 
 /*
@@ -204,40 +207,41 @@ static inline int __synchronous_gain_lut_octave(fpt input_speed) {
   return exponent;
 }
 
-static inline fpt
-__synchronous_gain_lut_lookup_above(fpt input_speed,
-                                    const struct synchronous_gain_lut *lut) {
+/*
+ * Linear extrapolation of the final table segment:
+ *   sens(v) = slope + intercept / v   for v > top table speed.
+ *
+ * The reference implementation extrapolates by multiplying an index fraction
+ * by the last segment delta; that overflows 32-bit fixed point at max device
+ * speed. slope/intercept only depend on the LUT, so the prepared path stores
+ * them and the hot path does not recompute two divides per report.
+ */
+static inline void
+__synchronous_gain_top_line(const struct synchronous_gain_lut *lut,
+                            fpt *slope_out, fpt *intercept_out) {
   const fpt top_speed = __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_STOP);
-  int exponent;
-  fpt base;
-  fpt offset;
-  int shift;
-  fpt index_f;
+  const fpt top_step = __synchronous_gain_pow2(
+      SYNCHRONOUS_GAIN_LUT_STOP - 1 - SYNCHRONOUS_GAIN_LUT_POINTS_SHIFT);
+  const fpt last = lut->velocity[SYNCHRONOUS_GAIN_LUT_SIZE - 1];
+  const fpt previous = lut->velocity[SYNCHRONOUS_GAIN_LUT_SIZE - 2];
+  const fpt slope = fpt_div(last - previous, top_step);
+
+  *slope_out = slope;
+  *intercept_out = last - fpt_mul(slope, top_speed);
+}
+
+/* Interpolate inside the table range (first < speed <= top). */
+static inline fpt
+__synchronous_gain_lut_lookup_band(fpt input_speed,
+                                   const struct synchronous_gain_lut *lut) {
+  int exponent = __synchronous_gain_lut_octave(input_speed);
+  fpt base = __synchronous_gain_pow2(exponent);
+  fpt offset = input_speed - base;
+  int shift = SYNCHRONOUS_GAIN_LUT_POINTS_SHIFT - exponent;
+  fpt index_f = fpt_fromint((exponent - SYNCHRONOUS_GAIN_LUT_START) *
+                            SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE);
   int index;
   fpt velocity;
-
-  /*
-   * Past the last table point the reference implementation extrapolates the
-   * final segment linearly. Compute that as slope + intercept / speed instead
-   * of multiplying a large index fraction by the segment delta: the latter
-   * overflows 32-bit fixed point at max device speed (and is needless work).
-   */
-  if (input_speed > top_speed) {
-    const fpt top_step = __synchronous_gain_pow2(
-        SYNCHRONOUS_GAIN_LUT_STOP - 1 - SYNCHRONOUS_GAIN_LUT_POINTS_SHIFT);
-    const fpt last = lut->velocity[SYNCHRONOUS_GAIN_LUT_SIZE - 1];
-    const fpt previous = lut->velocity[SYNCHRONOUS_GAIN_LUT_SIZE - 2];
-    const fpt slope = fpt_div(last - previous, top_step);
-    const fpt intercept = last - fpt_mul(slope, top_speed);
-    return fpt_add(slope, fpt_div(intercept, input_speed));
-  }
-
-  exponent = __synchronous_gain_lut_octave(input_speed);
-  base = __synchronous_gain_pow2(exponent);
-  offset = input_speed - base;
-  shift = SYNCHRONOUS_GAIN_LUT_POINTS_SHIFT - exponent;
-  index_f = fpt_fromint((exponent - SYNCHRONOUS_GAIN_LUT_START) *
-                        SYNCHRONOUS_GAIN_LUT_POINTS_PER_OCTAVE);
 
   if (shift >= 0)
     index_f += offset << shift;
@@ -254,6 +258,7 @@ __synchronous_gain_lut_lookup_above(fpt input_speed,
   return fpt_div(velocity, input_speed);
 }
 
+/* Generic lookup (userspace tests / unprepared callers). */
 static inline fpt
 __synchronous_gain_lut_lookup(fpt input_speed,
                               const struct synchronous_gain_lut *lut) {
@@ -262,16 +267,26 @@ __synchronous_gain_lut_lookup(fpt input_speed,
     return fpt_mul(lut->velocity[0],
                    fpt_fromint(1 << -SYNCHRONOUS_GAIN_LUT_START));
 
-  return __synchronous_gain_lut_lookup_above(input_speed, lut);
+  if (input_speed > __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_STOP)) {
+    fpt slope, intercept;
+
+    __synchronous_gain_top_line(lut, &slope, &intercept);
+    return fpt_add(slope, fpt_div(intercept, input_speed));
+  }
+
+  return __synchronous_gain_lut_lookup_band(input_speed, lut);
 }
 
 static inline struct prepared_synchronous_gain_curve_args
 prepare_synchronous_gain_curve_args(struct synchronous_gain_curve_args args) {
   struct prepared_synchronous_gain_curve_args prepared;
+
   __synchronous_gain_lut_init(&prepared.lut, args);
   prepared.below_first_sens =
       fpt_mul(prepared.lut.velocity[0],
               fpt_fromint(1 << -SYNCHRONOUS_GAIN_LUT_START));
+  __synchronous_gain_top_line(&prepared.lut, &prepared.top_slope,
+                              &prepared.top_intercept);
   return prepared;
 }
 
@@ -280,7 +295,11 @@ static inline fpt __prepared_synchronous_gain_sens_fun(
     const struct prepared_synchronous_gain_curve_args *args) {
   if (input_speed <= __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_START))
     return args->below_first_sens;
-  return __synchronous_gain_lut_lookup_above(input_speed, &args->lut);
+
+  if (input_speed > __synchronous_gain_pow2(SYNCHRONOUS_GAIN_LUT_STOP))
+    return fpt_add(args->top_slope, fpt_div(args->top_intercept, input_speed));
+
+  return __synchronous_gain_lut_lookup_band(input_speed, &args->lut);
 }
 
 static inline fpt __synchronous_gain_sens_fun(
