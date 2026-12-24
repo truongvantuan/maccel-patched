@@ -264,3 +264,37 @@ adapt optimizations. Full detail in
 - gnome-shell `INT64_MAX` JS warnings (201×, Vitals extension suspected)
   and Helium SSL-spam (160×) both stopped at 16:08:55 unactioned —
   monitored, no change. Driver gain tests re-verified 8/8.
+
+### Phase 9 — maccel source hot-path optimization on current stage (2026-12-24)
+
+Focused on the driver source against Fedora 45 + koon `7.4.0-59` fc46:
+
+- Rebuilt on the running kernel: clean, warning-free (also with
+  `-Wall -Wextra`); full 60-test suite green, live profile verified.
+- Profiled the report path: `fpt_sqrt()` was **154 ns of the ~155 ns**
+  Linear prepared path — `magnitude()` ran Newton from A/2 with one
+  128-bit fixed-point divide every two operand bits (~18–20 divides per
+  report).
+- `driver/math.h`: added `maccel_sqrt()` seeded from the operand's integer
+  log2 (`__builtin_clzll`), so six Newton iterations reach the same 32-bit
+  fractional precision; `magnitude()` returns exact `|x|`/`|y|` for
+  single-axis frames (the common high-rate case) without any sqrt.
+- `driver/accel_k.h`: 64-bit `delta_ns`→ms conversion now uses the exact
+  64-bit `(delta_ns << 32) / 1e6` multiply/shift instead of a 128-bit
+  divide per report (tested against old path over 243,014 timestamps:
+  0 mismatches; 32-bit keeps old path).
+- Added `driver/tests/magnitude.test.c` (4 tests: exact axis, Pythagorean
+  diagonals, sign independence, sqrt edges/rounding bound). **64/64 tests
+  pass** at 64-bit; magnitude and gain suites pass at 32-bit; **no snapshot
+  changed**.
+- Paired bench (same Zen 2 host): Linear prepared **164.1 → 54.7 ns**
+  (3.0× faster), synchronous_gain prepared **165.6 → 64.5 ns** (2.6×),
+  natural 196.5 → 96.4 ns, synchronous 340 → 231.6 ns, single-axis
+  221.8 → 47.0 ns.
+- Rebuilt and DKMS-installed the module for all three koon 7.4 kernels
+  (74d/74e/74f). Reloaded cleanly; live sysfs profile diff vs pre-change
+  = identical; reset scripts md5-unchanged; handler attached to G305;
+  uinput probe 21.47 avg (unchanged from 21.45 at sens-mult 0.62);
+  isolation test solo/interleaved 21.10/21.05, buttons PASS; temporary
+  MODE=4 probe worked (8.73 avg), MODE restored to 0 and profile verified
+  identical.

@@ -6,8 +6,8 @@ test record.
 ## Userspace test suites (`make -C driver test`)
 
 Greatest-based suites over the same headers the kernel module compiles.
-**60 tests total, all passing** at the last full run (64-bit), with the gain
-suite also green at `-DFIXEDPT_BITS=32`:
+**64 tests total, all passing** at the last full run (64-bit), with the gain
+and magnitude suites also green at `-DFIXEDPT_BITS=32`:
 
 | Suite | Tests | Covers |
 | --- | --- | --- |
@@ -17,6 +17,7 @@ suite also green at `-DFIXEDPT_BITS=32`:
 | `fp_to_str` | 4 | Fixed-point → string |
 | (guard suite) | 5 | Division guards |
 | `input_speed_snapshots` | 8 | Speed computation snapshots |
+| `magnitude_tests` | 4 | Single-axis exact magnitude (sign-symmetric), Pythagoras diagonals (3-4-5 etc.), sqrt edge cases and square-rounding bound |
 | `stability` | 9 | Per-device isolation, zero/negative interval, DPI 0, cap < 1, negative accel, zero sens, huge input, bounded sensitivity |
 | `synchronous_gain_tests` | 8 | Ordinal preservation (0–3 unchanged, gain = 4), Raw Accel reference values, below-first-point clamp, prepared==LUT path, gain≠legacy synchronous separation, invalid-param sanitization (incl. sync-speed upper clamp), extreme-param boundedness, edge speeds (0/negative/16384, high-speed extrapolation) |
 
@@ -34,8 +35,14 @@ Notes:
   and the gain suite green at 32-bit after adding the 32-bit high-speed
   extrapolation branch (above-table speeds previously overflowed the 32-bit
   intermediate velocity). Test speeds use 16384 c/ms, matching the cap.
+- The 2026-12-24 source pass added `magnitude_tests` (4) and the fast sqrt /
+  exact interval conversion in `math.h` / `accel_k.h`; all **64 tests pass**
+  at 64-bit, the magnitude and gain suites pass at 32-bit, and **no snapshot
+  changed**. The interval conversion was separately compared with the old
+  `fpt_div` path over 243,014 timestamps (100 ns–1 s): 0 mismatches.
 - `make -C driver build DRIVER_CFLAGS='-DFIXEDPT_BITS=64 -O3 -march=native'`
-  on the running 7.4 koon kernel: clean compile, no warnings/errors.
+  on the running 7.4 koon kernel: clean compile, no warnings/errors (also
+  clean with `-Wall -Wextra`).
 
 ## Live-kernel tests (real input handler)
 
@@ -83,23 +90,35 @@ the gain curve; `set all synchronous-gain 1.0 0.5 1.5 5.0` → defaults;
 
 ## Benchmarks (`tests/bench.c`, Zen 2 / G305 machine, 2M iterations)
 
-| Path | 0.6.0 | Patched (unprepared) | Patched (prepared, 2026-12-22 review) |
+Paired runs on the same host, before and after the 2026-12-24 sqrt/interval
+optimization (prepared configuration):
+
+| Path | 0.6.0 | Patched before 12-24 | Patched after 12-24 |
 | --- | --- | --- | --- |
 | 8× `atofp` parses | 67–72 ns | 0 (parse on write) | 0 |
-| linear 8×3 | 193 ns | 207 ns | **166–244 ns** (run variance; 165.7 best paired run) |
-| natural 8×3 | 228 ns | 248 ns | **219–274 ns** |
-| synchronous 8×3 | 420 ns | 437 ns | **342–523 ns** |
-| **synchronous_gain 8×3** | n/a | (would rebuild LUT per call — kernel never does) | **169–255 ns** (best paired run 168.7 vs 243.6 old; pinned median ~245–255 vs ~290) |
-| Total/report, Linear | ~260 ns | ~207 ns | **~166 ns (≈36% less)** |
+| linear 8×3, unprepared | 193 ns | 206 ns | 109 ns |
+| linear 8×3, prepared | ~260 ns total | 164.1 ns | **54.7 ns (3.0× faster)** |
+| linear 40×0 (single axis) unprepared | — | 221.8 ns | 47.0 ns (4.7× faster) |
+| natural 8×3, prepared | 228 ns | 196.5 ns | **96.4 ns** |
+| synchronous 8×3, prepared | 420 ns | 340.0 ns | **231.6 ns** |
+| synchronous_gain 8×3, prepared | — | 165.6 ns | **64.5 ns (2.6× faster)** |
 
-At 1000 Hz polling the gain path is ~0.02% of one core; at 8000 Hz ~0.2%.
-The paired old/new runs on the same Zen 2 host showed gain prepared dropping
-from ~244–356 ns to ~169–255 ns (bit-scan octave + shift index + cached
-low-speed value); Linear also benefits from passing the prepared struct by
-const pointer instead of copying it. In the kernel the bigger win is
-`f_accelerate_cached()`: the 824-byte prepared union (97-entry LUT included)
-is no longer copied onto the stack per report, so Linear reports never touch
-the LUT cache lines.
+Why: profiling showed `fpt_sqrt()` was ~154 ns of the ~155 ns report path
+(`magnitude()` ran Newton from A/2 with one 128-bit fixed-point divide per
+two operand bits, ~18–20 divides/report). `math.h` now seeds Newton from the
+operand's integer log2 (`__builtin_clzll`), landing within 2× of the root so
+six iterations give full 32-bit fractional precision; single-axis frames
+return exact `|x|`/`|y|` without any sqrt. `accel_k.h` also replaces the
+per-report 128-bit divide that converts `delta_ns` to milliseconds with the
+exact 64-bit `delta_ns << 32 / 1e6` multiply/shift (verified 0 mismatches
+against the old path over 243,014 timestamps from 100 ns to 1 s). All mode
+snapshot tests remain byte-identical.
+
+At 1000 Hz polling the prepared Linear path is ~0.005% of one core (0.044%
+at 8000 Hz), and synchronous_gain ~0.006% (0.052% at 8000 Hz). The earlier
+2026-12-22 optimization review (bit-scan octave, shift interpolation index,
+cached below-first sensitivity, prepared-config pointer under seqlock, no
+824-byte union copy per report) also remains in place.
 
 LUT preparation (sysfs-write path only): ~50 µs/call pinned (old ~56 µs)
 after hoisting activation constants out of the 194 trapezoid samples —

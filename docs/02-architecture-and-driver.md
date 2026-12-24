@@ -118,6 +118,32 @@ sync-speed 0.01/16384, speeds 0→16384) at both 64-bit and 32-bit fixed point.
 - Userspace tests build the same headers with plain gcc
   (`make -C driver test`), at 64-bit (default) or `-DFIXEDPT_BITS=32`.
 
+## Hot-path optimization (2026-12-24)
+
+Two per-report costs dominated the report path and were removed:
+
+- **Square root (`math.h`).** `magnitude()` used `fpt_sqrt()`, whose Newton
+  loop starts at A/2 and runs one iteration per two operand bits (~18–20
+  128-bit fixed-point divides per report; measured 154 ns of the ~155 ns
+  Linear prepared path). `maccel_sqrt()` seeds Newton from the operand's
+  integer log2 via `__builtin_clzll`, so the first guess is within a factor
+  of two and 6 iterations reach full 32-bit fractional precision. Single-axis
+  frames (`x == 0` or `y == 0`, common at high report rates) return exact
+  `|y|`/`|x|` with no sqrt at all. All mode snapshot outputs remain
+  byte-identical (the root differs by at most a couple of Q32.32 ulps from
+  the old inverse-branch rounding, i.e. ~2e-10 relative).
+- **Time interval (`accel_k.h`).** For 64-bit fixed point the `delta_ns` →
+  millisecond conversion now computes `(delta_ns << 32) / 1e6` in 64-bit
+  arithmetic (fits for the 1 s clamp), which compiles to a constant
+  multiply+shift instead of a 128-bit `fpt_div` per report. Verified exact
+  against the old expression over 243,014 timestamps (100 ns–1 s). The
+  32-bit build keeps the old `fpt_div` path.
+
+Measured effect (paired, same host): Linear prepared 164.1 → 54.7 ns,
+synchronous_gain prepared 165.6 → 64.5 ns, natural 196.5 → 96.4 ns,
+synchronous 340.0 → 231.6 ns, Linear 40×0 unprepared 221.8 → 47.0 ns.
+At 1000 Hz the prepared Linear path is ~0.005% of one core.
+
 ## Persistence chain (why settings survive reboot)
 
 1. CLI `set` writes sysfs **and** a reset script

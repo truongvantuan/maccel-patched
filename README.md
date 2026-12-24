@@ -125,23 +125,26 @@ No oops, no divide error, output bounded. Buttons and wheel pass through.
 
 ### Test suite
 
-`make test` in `driver/`: 52 tests, all passing — 43 upstream snapshot/guard
+`make test` in `driver/`: 64 tests, all passing — upstream snapshot/guard
 tests plus `tests/stability.test.c` (per-device isolation, zero/negative
 interval, DPI 0, cap < 1, negative accel, zero sens, huge input, bounded
-sensitivity).
+sensitivity), `tests/synchronous_gain.test.c`, and `tests/magnitude.test.c`.
 
 ### Cost per report (userspace bench, same headers)
 
 | Path | 0.6.0 | this build (unprepared) | this build (prepared) |
 | --- | --- | --- | --- |
 | 8 x `atofp` parameter parses | 67-70 ns | 0 (parsed on write) | 0 |
-| linear, 8x3 counts/ms | 193 ns | 207 ns | **166 ns** |
-| natural, 8x3 counts/ms | 228 ns | 248 ns | **196 ns** |
-| synchronous, 8x3 counts/ms | 420 ns | 437 ns | **335 ns** |
-| total per report (linear) | ~260 ns | ~207 ns | **~166 ns (~36 % less)** |
+| linear, 8x3 counts/ms | 193 ns | 109 ns | **55 ns** |
+| natural, 8x3 counts/ms | 228 ns | 153 ns | **96 ns** |
+| synchronous, 8x3 counts/ms | 420 ns | 341 ns | **232 ns** |
+| synchronous_gain, 8x3 counts/ms | — | — | **65 ns** |
+| total per report (linear) | ~260 ns | ~109 ns | **~55 ns (~79 % less)** |
 
-At 1000 Hz that is 0.019 % of one core; at 8000 Hz 0.15 %. The practical win is
-not CPU, it is that the hot path no longer depends on string contents.
+At 1000 Hz that is 0.005 % of one core; at 8000 Hz 0.044 %. The practical win
+is not CPU, it is that the hot path no longer depends on string contents and
+does not do a full-precision sqrt + 128-bit divide per report (the 2026-12-24
+`maccel_sqrt` / exact interval-conversion optimization).
 
 ## Windows-EPP profile (corrected)
 
@@ -238,7 +241,7 @@ On Fedora, see `fedora/README.md` for the uninstall block.
 | Path | Contents |
 | --- | --- |
 | `driver/` | patched kernel module sources (upstream `main` + local changes) |
-| `driver/tests/` | upstream test suite + `stability.test.c` + `synchronous_gain.test.c` (60 tests total) |
+| `driver/tests/` | upstream test suite + `stability.test.c` + `synchronous_gain.test.c` + `magnitude.test.c` (64 tests total) |
 | `patches/00-local-changes.patch` | diff against upstream `main` |
 | `tests/uinput_isolation.c` | end-to-end two-mouse test (solo / interleaved / stress / buttons) |
 | `tests/bench.c` | per-report cost benchmark |

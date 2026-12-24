@@ -191,8 +191,18 @@ static inline void accelerate_ctx(int *x, int *y,
   if (delta_ns > MACCEL_MAX_INTERVAL_NS)
     delta_ns = MACCEL_MAX_INTERVAL_NS;
 
+#if FIXEDPT_BITS == 64
+  /*
+   * Exact for delta_ns <= 1 s: delta_ns << 32 fits unsigned 64-bit, and the
+   * constant divide compiles to a multiply+shift instead of a 128-bit divide
+   * on every report. Equal to fpt_div(fpt_fromint(delta_ns), UNIT_PER_MS).
+   */
   fpt millisecond =
-      fpt_div(fpt_fromint((fptd)delta_ns), UNIT_PER_MS);
+      (fpt)(((unsigned long long)delta_ns * (unsigned long long)FIXEDPT_ONE) /
+            1000000ULL);
+#else
+  fpt millisecond = fpt_div(fpt_fromint((fptd)delta_ns), UNIT_PER_MS);
+#endif
 
   dbg("ktime interval -> %lluns -> %sms", delta_ns, fptoa(millisecond));
 

@@ -47,35 +47,47 @@ Linux with maximum stability for daily development use, on a machine with
 small firmware quirks (HP EliteDesk 405 G6) where a kernel panic or frozen
 pointer is a real risk.
 
-**State as of 2026-12-22.**
+**State as of 2026-12-24.**
 
-- 8 commits on `main`: the 6 earlier commits were pushed to `origin/main`;
-  the 2026-12-22 code commit `39ccfdf` and this docs commit are local ahead
-  of origin. Working tree clean after this docs commit.
-- Driver tests: **60/60 pass** (64-bit full suite; gain suite also green at
-  `FIXEDPT_BITS=32`). Existing mode 0–3 snapshot outputs unchanged by the
-  mode-4 integration; optimized gain lookup keeps the Raw Accel references.
-- Live mouse: switched to flat 1:1 Synchronous Gain
-  (0.5 / 0.03 / 1.01 / 16384, sens-mult 1.616, 1600 DPI) because Windows is
-  normally used with acceleration disabled; exact fixed-point effective
-  sensitivity measured 1.0001 across 0.005–1000 c/ms. The earlier
-  Windows-EPP-fitted gain profile (0.5/0.03/2.2/3.65, sens 2.0, RMSE 0.031)
-  and saved Linear-profile match remain documented as alternatives. Full
-  Linear rollback snapshot verified restore-then-reapply (sysfs diff
-  identical).
-- Latest review (2026-12-22): gain fitted against Raw Accel's Windows EPP
-  velocity points; prepared-config hot path reads directly under
-  the seqlock instead of copying the 824-byte prepared union (which includes
-  the gain LUT) per report; gain lookup uses bit-scan octave + shift index,
-  precomputed below-first sensitivity, and overflow-safe high-speed
-  extrapolation; `fedora/install.sh --with-cli` now builds the gain-capable
+- All commits on `main` are pushed to `origin/main` (12 commits).
+- Driver tests: **64/64 pass** (64-bit full suite; gain and magnitude suites
+  also green at `FIXEDPT_BITS=32`). Existing mode 0–3 snapshot outputs
+  unchanged by the mode-4 integration and by the 2026-12-24 hot-path
+  optimization.
+- Live mouse: daily **Linear** profile restored after the gain experiments
+  (accel 0.15, offset 0, output-cap 3.9, sens-mult 0.62, 1600 DPI); gain
+  parameters at defaults. Synchronous Gain (mode 4) remains available; the
+  flat 1:1 and Windows-EPP gain fits are documented in
+  [03-modes-and-configuration.md](03-modes-and-configuration.md) as
+  one-command alternatives, and rollback snapshots live under
+  `~/maccel-backups/`.
+- Latest source work (2026-12-24, on Fedora 45 + koon 7.4.0-59 fc46):
+  `math.h` `maccel_sqrt()` seeds Newton from the integer log2 (6 divides
+  instead of ~20) and `magnitude()` short-circuits single-axis frames;
+  `accel_k.h` replaces the per-report 128-bit ns→ms divide with the exact
+  64-bit constant multiply/shift. Kernel build warning-free (also
+  `-Wall -Wextra`); new `magnitude_tests` suite (4 tests); profile verified
+  byte-identical after DKMS reload across all three koon 7.4 kernels.
+- Earlier 2026-12-22 source work (`39ccfdf`, `f51d82d`, `1f37c16`):
+  prepared-config hot path reads directly under the seqlock instead of
+  copying the 824-byte union per report; gain lookup uses bit-scan octave +
+  shift index, precomputed below-first sensitivity and overflow-safe
+  high-speed extrapolation; gain curve fitted to Raw Accel Windows EPP and
+  flat 1:1 points; `fedora/install.sh --with-cli` builds the gain-capable
   0.7.0 CLI by default.
-- Bench (Zen 2, G305): Linear prepared ≈166–244 ns/report, synchronous gain
-  prepared ≈169–255 ns/report (paired old/new run: gain 244 → 169 ns) —
-  ≈0.02% of one core at 1000 Hz polling.
-- DKMS builds installed for all koon kernels on the machine; the official
-  7.3.8 kernel's headers are no longer in the repos, so it cannot be rebuilt
-  until they return.
+- Bench (Zen 2, G305, paired 2026-12-24): Linear prepared **164 → 55
+  ns/report** (3.0×), synchronous_gain prepared **166 → 65 ns** (2.6×),
+  natural 196 → 96 ns, synchronous 340 → 232 ns — ~0.005% of one core at
+  1000 Hz polling.
+- DKMS builds installed for all three koon 7.4 kernels (74d/74e/74f);
+  the old 7.3.8 official kernel headers are no longer available in the
+  repos.
+- System audit (2026-12-24, see [05-system-optimization.md](05-system-optimization.md)):
+  NextDNS 10-second DNS reactivation loop fixed (10,893 reactivations →
+  0), journal capped at 200M plus vacuumed, weekly btrfs scrub timer added,
+  updates applied, PSI-io false positive traced to amdgpu flip waits.
+  Note: `/etc/selinux/config` is currently `SELINUX=disabled` (set
+  2026-12-17) — not changed by this work; restore `enforcing` if desired.
 - CLI: PR #119-built 0.7.0 CLI installed at `/usr/bin/maccel` (0.6.0 binary
   backed up at `/usr/local/bin/maccel-0.6.0.bak`) so mode 4 is configurable
   through the CLI.
@@ -95,8 +107,8 @@ pointer is a real risk.
 | --- | --- |
 | Stock 0.6.0 multi-mouse bug | Reproduced (solo mean 47.65 vs interleaved 56.40 counts); patched build identical (20.40 / 20.40) |
 | Parameter parsing | Was ~8× `atofp()` per report; now parsed once on write, hot path = 0 parses |
-| Per-report cost (Linear) | ~260 ns (0.6.0) → ~166 ns (prepared), ≈36% less |
-| Per-report cost (Gain) | Prepared LUT ~169–255 ns (old ~244–356 ns); kernel path no longer copies 824-byte prepared union |
+| Per-report cost (Linear) | ~260 ns (0.6.0) → 164 ns (prepared) → **55 ns** after 2026-12-24 sqrt/interval optimization (~79% less than 0.6.0) |
+| Per-report cost (Gain) | Prepared LUT **65 ns** after 2026-12-24 optimization (was 166 ns); kernel path no longer copies 824-byte prepared union |
 | Panic risk | Saturating division + dt guards; 200k-report stress bounded, no oops |
-| New mode (Synchronous Gain) | Integrated, live-verified (probe avg matched prediction), extreme-value tested, optimized and live-configured Windows-fitted on 2026-12-22 |
-| Mouse feel | Live gain mode is flat 1:1 matching Windows acceleration-off (effective 1.0001 from 0.005–1000 c/ms); Windows-EPP gain fit (log-RMSE 0.031) and Linear-profile match (RMSE 0.048) documented as one-command alternatives |
+| New mode (Synchronous Gain) | Integrated, live-verified (probe avg matched prediction), extreme-value tested, optimized on 2026-12-22/24 |
+| Mouse feel | Daily profile is Linear (sens-mult 0.62 at 1600 DPI); Synchronous Gain mode 4 integrated as an alternative with flat-1:1 and Windows-EPP fits documented |
