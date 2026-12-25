@@ -205,7 +205,9 @@ echo > $P/LUT_X; echo > $P/LUT_Y          # clear table (empty = identity)
 The patched CLI's `set lut-x`, `set lut-y` and `set mode lut` write
 `set_last_LUT_X_value.sh`, `set_last_LUT_Y_value.sh` and
 `set_last_MODE_value.sh` automatically (verified live; script contains the
-kernel-normalized raw table in quotes). Raw sysfs writes do not update reset
+kernel-normalized raw table in quotes). `presets/maccel_curve.py apply` (and
+`presets/apply.sh`) writes those scripts plus `SENS_MULT` and `YX_RATIO` in
+the same raw fixed-point format. Raw sysfs writes do not update reset
 scripts; in that case create them yourself in `/var/opt/maccel/resets/`
 (udev replays `set_last_*_value.sh` alphabetically, so `LUT_*` run before
 `MODE`):
@@ -228,47 +230,61 @@ EOF
 
 From the Custom Curve user guide: its graph is **input velocity (X) →
 sensitivity multiplier (Y)** applied to each mouse input packet; the curve
-is a spline through up to 64 control points; offset/slope default to
-**Flat / Limit**; input metric is **Euclidean** by default and output
-normalization uses **Sensitivity**. Those match this LUT mode with
-Euclidean speed (`input_speed`), flat ends, and a direct Y multiplier.
-Custom Curve features not reproduced by this static LUT: velocity/output
-smoothing, Independent metric/bias, Dimension, angle snapping, hand-accel
-modulation, rules/profile hotkeys.
+is a weighted cubic B-spline through control points; offset/slope
+default to **Flat / Limit**; input metric is **Euclidean** by default and
+output normalization uses **Sensitivity**. Those map directly to this LUT
+mode with Euclidean speed (`input_speed`), flat ends, and a direct Y
+multiplier. Custom Curve features not reproduced by this static LUT:
+velocity/output smoothing, Independent metric/bias, Dimension, angle
+snapping, hand-accel modulation, rules/profile hotkeys, and separate H/V
+curve shapes.
 
-Sampling a Custom Curve profile into `LUT_X`/`LUT_Y`:
+The exact official `.cc4` preset definitions and a standalone core helper
+are bundled in this repo:
 
-1. Sample its curve at several speeds — e.g. the offset and limit points
-   plus log/linear points between them — and write the samples to
-   `LUT_X`/`LUT_Y` (up to 128 points; more points = closer spline match).
-2. Align units with maccel's 1000-DPI normalization:
-   - maccel sees normalized speed `v_norm = v_raw * 1000 / input_dpi` and
-     outputs `raw * (1000/input_dpi) * sens_mult * LUT_Y(v_norm)`.
-   - For a Custom Curve profile whose Y is the desired raw-input
-     multiplier `S(v_raw)` at a mouse of `dpi`:
-     `LUT_X = v_raw * (1000/dpi)`, `LUT_Y = S(v_raw)`,
-     `input-dpi = dpi`, `sens-mult = dpi/1000` (e.g. `1.6` at 1600 DPI).
-     Then output multiplier = `(1000/dpi)·(dpi/1000)·S = S`.
-   - If Custom Curve is set to **Velocity: Inches/sec**, its X already
-     equals normalized counts/ms at 1000 DPI (`v_in_s * dpi / 1000 * 1000/dpi
-     = v_in_s`), so LUT_X is the inches/sec numbers directly.
-   - If Custom Curve **Output: Effective DPI** is used, convert to a
-     sensitivity multiplier first: `S = effective_dpi / dpi`.
-3. Set `input-dpi`, `sens-mult`, `MODE=5` as above and test with a small
-   movement; adjust `sens-mult` globally if you want a different overall
-   sensitivity without changing curve shape.
+```bash
+python3 presets/maccel_curve.py list          # official presets + LUT status
+python3 presets/maccel_curve.py show 1        # exact curve points/slopes/features
+python3 presets/maccel_curve.py generate 1 --out /tmp/preset1.lut
+python3 presets/maccel_curve.py apply 1       # sysfs + reset scripts, live DPI
+presets/apply.sh 01-natural                   # same apply helper wrapper
+SENS_MULT=0.8 presets/apply.sh 05-s-shaped    # override global sensitivity
+python3 presets/maccel_curve.py generate /path/profile.ccurve --dpi 1600
+```
 
-(For a single mouse you can equivalently set `input-dpi = 1000`,
-`sens-mult = 1.0`, and use raw counts/ms as LUT_X; the normalized form
-above is recommended because it keeps the same table valid across DPI
-changes.)
+The helper implements the exact Custom Curve 4 weighted cubic B-spline
+evaluator (including Edge points, Flat/Linear/Custom slopes, 512 samples and
+the application's `GetY` interpolation) and converts legacy `.ccurve` files
+using the same mapping as Custom Curve 4 (Weight 0.5, corner flag → Edge,
+trailing point as right-slope anchor, right slope clamped to `[-1,1]`).
+Mode-5 LUTs are generated at ≤128 points with driver-safe X spacing and
+Y clamping.
 
-Ten of the guide's presets (1 Natural, 2 Capped Linear, 3 Quadratic,
-4 Offset Linear, 5 S-Shaped, 6 Uncapped Linear, 7 Precision, 8 Jump,
-15 Windows EPP, 16 Power Curve) are provided as ready-to-apply LUT files
-under `presets/` with `presets/apply.sh`; presets 9–14 and 17 need hand
-acceleration modulation or separate H/V curves and are explained in
-[11-custom-curve-presets.md](11-custom-curve-presets.md).
+Alignment with maccel's 1000-DPI normalization:
+
+- maccel sees normalized speed `v_norm = v_raw * 1000 / input_dpi` and
+  outputs `raw * (1000/input_dpi) * sens_mult * LUT_Y(v_norm)`.
+- For a Custom Curve profile whose Y is the desired raw-input multiplier
+  `S(v_raw)` at a mouse of `dpi`: when Custom Curve uses raw counts/ms
+  (`UseMouseDpi: false`), `LUT_X = v_raw * (1000/dpi)`, `LUT_Y = S(v_raw)`,
+  `input-dpi = dpi`, `sens-mult = dpi/1000` (e.g. `1.6` at 1600 DPI); then
+  output multiplier = `(1000/dpi)·(dpi/1000)·S = S`.
+  The helper regenerates this table for the live `INPUT_DPI`.
+- If Custom Curve uses **Inches/sec** (`UseMouseDpi: true`), its X already
+  equals normalized counts/ms at 1000 DPI (`v_in_s * dpi / 1000 * 1000/dpi
+  = v_in_s`), so LUT_X is the inches/sec numbers directly and the table is
+  DPI-independent.
+- If Custom Curve **Output: Effective DPI** is used, convert to a
+  sensitivity multiplier first: `S = effective_dpi / dpi`.
+- The helper sets `yx-ratio` to the profile's required ratio (`1.0` for
+  official presets; legacy/scaled vertical curves use their scalar factor).
+
+Exact official presets 0–8, 15 and 16 are provided as generated static LUT
+files under `presets/` and apply through `presets/apply.sh`; presets 9–14
+and 17 need hand acceleration modulation or separate H/V curves and are
+explained in [11-custom-curve-presets.md](11-custom-curve-presets.md).
+The static `.lut` files for presets 15/16 assume DPI=1600; `apply.sh`
+always regenerates them for the live DPI.
 
 ## Common parameters
 

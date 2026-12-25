@@ -12,3 +12,5 @@ driver/Module.symvers
 driver/modules.order
 driver/.tmp_versions/
 maccel_test
+__pycache__/
+*.pyc

@@ -1,0 +1,91 @@
+{
+  "Id": "12863b1d-29b0-42cb-aae8-484020268d56",
+  "Name": "Preset 15: Windows Enhance Pointer Precision",
+  "Description": null,
+  "EditingVerticalCurve": false,
+  "XCurve": {
+    "LeftSlopeMode": "Flat",
+    "CustomLeftSlope": 0,
+    "RightSlopeMode": "Custom",
+    "CustomRightSlope": 4.747E-05,
+    "Points": [
+      "1.505035|0.5684246|0.17220757",
+      "1.88262507|0.64028103|0.17223754",
+      "2.73081098|0.71765123|0.21441393",
+      "4.375|0.75650966|0.5|e",
+      "4.99080084|0.83110686|0.30196286",
+      "6.70302434|0.96385294|0.23575686",
+      "10.04347415|1.07639602|0.25526655",
+      "13.51|1.12322609|0.5|e",
+      "14.80256511|1.27008648|0.31487592",
+      "19.28326526|1.64938778|0.18420961",
+      "30.22996497|2.05057472|0.13951806",
+      "50.72777562|2.3003484|0.12850706",
+      "73.49544339|2.39924307|0.17283901",
+      "77.17023349|2.41066117|0.46791495",
+      "95.82823923|2.47714529|0.14993711",
+      "184.90649069|2.62118637|0.06484457",
+      "410.04261764|2.63339235|0.05278831",
+      "500|2.64204898|0.08275816"
+    ]
+  },
+  "RotationMode": "Both",
+  "RotationHorizontal": 0,
+  "RotationVertical": 0,
+  "AngleSnappingMode": "Legacy",
+  "AngleSnappingHorizontal": 0,
+  "AngleSnappingVertical": 0,
+  "InputSpeedMetric": "Euclidean",
+  "InputSmoothingTimeMs": 0,
+  "HandAccelScaleOn": "Acceleration",
+  "HandAccelTarget": "Velocity",
+  "HandAccelDetectionSmoothing": "Normal",
+  "HandAccelScale": 0,
+  "HandAccelLimit": 2,
+  "BiasMode": 0,
+  "BiasCurve": {
+    "Points": [
+      "0|0|0.5",
+      "90|1|0.5"
+    ]
+  },
+  "Dimension": {
+    "Points": [
+      1,
+      0,
+      0.7071067811865476,
+      0.7071067811865476,
+      6.123233995736766E-17,
+      1,
+      -0.7071067811865475,
+      0.7071067811865476,
+      -1,
+      1.2246467991473532E-16,
+      -0.7071067811865477,
+      -0.7071067811865475,
+      -1.8369701987210297E-16,
+      -1,
+      0.7071067811865474,
+      -0.7071067811865477
+    ],
+    "Mode": "Norm",
+    "Shape": 0,
+    "Weights": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "OutputSmoothingTimeMs": 0,
+  "InvertHorizontal": false,
+  "InvertVertical": false,
+  "UseFixedTiming": true,
+  "UseMouseDpi": false,
+  "NormalizeOutput": false,
+  "IsNew": false
+}

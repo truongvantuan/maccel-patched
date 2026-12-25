@@ -392,3 +392,27 @@ Focused on the driver source against Fedora 45 + koon `7.4.0-59` fc46:
   identical). Also caught and restored stray LUT/MODE reset scripts from
   the earlier CLI round-trip; reset dir now exact 7 originals.
 - Docs: `docs/11-custom-curve-presets.md`, index/README/03 history links.
+
+### Phase 13 — Exact official `.cc4` presets + standalone core helper (2026-12-25)
+
+- Replaced all preview-SVG-derived approximations with the exact 18 official
+  Custom Curve `.cc4` definitions extracted from the installer Avalonia
+  resources (`/Assets/Presets/Preset *.cc4`), copied byte-for-byte to
+  `presets/official/` with a SHA-256 manifest.
+- Recovered and verified the exact Custom Curve 4 weighted cubic B-spline
+  evaluator, Edge expansion (`3` copies, weight `0.5`), endpoint slopes,
+  512-sample `GetY`, and legacy `.ccurve` importer conversion (Weight 0.5,
+  corner flags → Edge, trailing point as right-slope anchor, right slope
+  clamped `[-1,1]`, ratio/vertical handling) against application runtime
+  reference values.
+- Added `presets/maccel_curve.py`: `.cc4`/`.ccurve` parsing, exact
+  evaluation, feature classification, driver-fixed-point-accurate mode-5 LUT
+  generation (≤128 points, minimum X spacing, 9-decimal formatting always
+  containing a dot), static `.lut` generation for presets 0–8/15/16, DPI
+  regeneration, sysfs apply + reset scripts, SVG plot, and CLI.
+- Updated `presets/apply.sh` to regenerate/apply through the helper using
+  live `INPUT_DPI`; added `presets/tests/` with 28 tests (official app
+  reference values, legacy conversion, fixed-point/driver model, LUT bounds,
+  fake sysfs/reset scripts, CLI). Driver suite unchanged and green.
+- Supersedes the Phase 12 approximate `presets/*.lut` tables (same file
+  names, now generated from the exact official `.cc4` definitions).

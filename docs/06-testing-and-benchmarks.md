@@ -68,6 +68,29 @@ Notes:
   `out_events=60`, `cancel` (20, -20) produced 0 events/sum. LUT prepared
   bench 55.8 ns/report.
 
+## Custom Curve helper tests (`presets/tests`)
+
+`python3 -m unittest discover -s presets/tests -v`: **28 tests pass**.
+They cover the 18 exact official `.cc4` files (SHA-256 manifest and runtime
+`GetY` reference values for both X and Y curves), legacy `.ccurve` importer
+mapping/fixtures (last-point slope anchor, corner→Edge, slope clamp, ratio/
+`yx-ratio`, Independent metric rejection), fixed-point decimal/raw parsing,
+the exact driver sort/clamp/merge/slope/evaluation model, LUT size ≤128,
+driver minimum X spacing, static `.lut` consistency, DPI-dependent scaling
+(800/1600/3200), fake-sysfs apply + reset-script format, CLI commands and
+SVG plotting. The Python fixed-point LUT model was separately compared
+against a C harness compiled with `driver/accel.h`/`driver/accel/lut.h`;
+all raw fixed-point evaluations matched exactly.
+
+Live helper verification (2026-12-25): `presets/apply.sh 01-natural` and
+`presets/apply.sh 15-windows-epp` applied through sysfs at the live 1600 DPI
+(`MODE=5`, `SENS_MULT=6871947674` = 1.6, `YX_RATIO=4294967296`, 128-row
+tables matching generated raw values); reset scripts for `LUT_X`, `LUT_Y`,
+`MODE`, `SENS_MULT`, `YX_RATIO` matched the helper format. Restored daily
+state: `MODE=0`, `SENS_MULT=2662879724` (0.62), `YX_RATIO=4294967296`
+(1.0), `INPUT_DPI=6871947673600` (1600), empty `LUT_X`/`LUT_Y`, and the
+original 7 reset scripts (content, mode, mtime, owner all identical).
+
 ## Live-kernel tests (real input handler)
 
 ### Two-mouse isolation (`tests/uinput_isolation.c`)

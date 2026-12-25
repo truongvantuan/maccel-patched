@@ -1,0 +1,92 @@
+{
+  "Id": "30be5666-9eb6-4fad-8d16-1067b22ec81c",
+  "Name": "Preset 12: Developer\u0027s Curve 2",
+  "Description": null,
+  "EditingVerticalCurve": false,
+  "XCurve": {
+    "LeftSlopeMode": "Flat",
+    "CustomLeftSlope": 0,
+    "RightSlopeMode": "Flat",
+    "CustomRightSlope": 0,
+    "Points": [
+      "0|0.4|0.5",
+      "15|0.4|0.5",
+      "15|1|0.5",
+      "60|1|0.2"
+    ]
+  },
+  "YCurve": {
+    "LeftSlopeMode": "Flat",
+    "CustomLeftSlope": 0,
+    "RightSlopeMode": "Flat",
+    "CustomRightSlope": 0,
+    "Points": [
+      "0|0.64|0.5",
+      "14.25|0.64|0.5",
+      "22|1|0.5",
+      "60|1|0.24"
+    ]
+  },
+  "RotationMode": "Both",
+  "RotationHorizontal": 0,
+  "RotationVertical": 0,
+  "AngleSnappingMode": "Legacy",
+  "AngleSnappingHorizontal": 0,
+  "AngleSnappingVertical": 0,
+  "InputSpeedMetric": "Euclidean",
+  "InputSmoothingTimeMs": 20,
+  "HandAccelScaleOn": "Deceleration",
+  "HandAccelTarget": "Velocity",
+  "HandAccelDetectionSmoothing": "Normal",
+  "HandAccelScale": -1,
+  "HandAccelLimit": 3.5,
+  "BiasMode": 100,
+  "BiasCurve": {
+    "Points": [
+      "0|0|0.5",
+      "45|0|0.5",
+      "45|1|0.75",
+      "90|1|0.5"
+    ]
+  },
+  "Dimension": {
+    "Points": [
+      1,
+      0,
+      0.6363961030678928,
+      0.6363961030678928,
+      6.123233995736766E-17,
+      1,
+      -0.6363961030678927,
+      0.6363961030678928,
+      -1,
+      1.2246467991473532E-16,
+      -0.636396103067893,
+      -0.6363961030678927,
+      -1.8369701987210297E-16,
+      -1,
+      0.6363961030678926,
+      -0.636396103067893
+    ],
+    "Mode": "Norm",
+    "Shape": 0.5,
+    "Weights": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "DimensionTarget": "Sensitivity",
+  "OutputSmoothingTimeMs": 2,
+  "InvertHorizontal": false,
+  "InvertVertical": false,
+  "UseFixedTiming": false,
+  "UseMouseDpi": true,
+  "NormalizeOutput": false,
+  "IsNew": false
+}

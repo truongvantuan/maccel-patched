@@ -55,6 +55,10 @@
   stock 0.7.0. The LUT is linear interpolation between sampled points
   (≤128), flat above/below; it does not implement Custom Curve
   smoothing/dimension/angle snapping/hand-accel modulation/hotkeys.
+  `presets/maccel_curve.py` implements exact Custom Curve 4 `.cc4`/legacy
+  `.ccurve` evaluation and mode-5 LUT generation/apply/persistence for the
+  velocity-only Euclidean cases; features outside the driver are detected
+  and refused by default.
 - **CLI split:** upstream `main`'s 0.6.0 CLI/TUI cannot select mode 4;
   `fedora/install.sh --with-cli` now builds the PR #119 0.7.0 branch by
   default (with `MACCEL_CLI_REF=main` to opt out). Until upstream releases

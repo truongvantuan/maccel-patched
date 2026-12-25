@@ -234,30 +234,33 @@ echo 5 > $P/MODE
 echo 0 > $P/MODE
 ```
 
-Importing a Custom Curve profile: set `input-dpi` to the real DPI, use
-`LUT_X = v_raw × (1000/dpi)` (or the inches/sec numbers directly if Custom
-Curve Velocity is set to Inches/sec), `LUT_Y` = Custom Curve sensitivity
-multiplier (`effective_dpi/dpi` if using Effective DPI output), and
-`sens-mult = dpi/1000`; then effective output multiplier = the Custom Curve
-value exactly. Flat ends match Offset/Slope Flat/Limit; smoothing,
-Dimension, angle snapping and hand-accel modulation are not part of the
-static LUT. With the patched CLI, reset scripts are written automatically;
-for raw sysfs writes create `set_last_LUT_X_value.sh`/`set_last_LUT_Y_value.sh`
-manually (see `docs/03-modes-and-configuration.md`).
-
-Ten Custom Curve presets reconstructed from the mouseacceleration.com guide
-previews are available under `presets/`:
+Importing a Custom Curve profile: the repo bundles exact official `.cc4`
+preset definitions and a standalone helper (`.cc4` and legacy `.ccurve`
+parsing, exact weighted cubic B-spline evaluation, ≤128-point driver-safe
+LUT generation, sysfs apply + reset-script persistence):
 
 ```bash
+python3 presets/maccel_curve.py list
+python3 presets/maccel_curve.py show 1
+python3 presets/maccel_curve.py generate 01-natural --out /tmp/natural.lut
+python3 presets/maccel_curve.py apply 01-natural
 presets/apply.sh --list
-presets/apply.sh 01-natural        # exact Custom Curve scaling: sens-mult = dpi/1000
+presets/apply.sh 01-natural                  # sens-mult = live input-dpi/1000
 SENS_MULT=0.8 presets/apply.sh 05-s-shaped   # or scale globally
 maccel set mode linear; maccel set param sens-mult 0.62   # back to daily
 ```
 
-See `docs/11-custom-curve-presets.md` for all 18 presets, extraction
-calibration, and the presets that need unsupported modulation/two-axis
-features.
+With `input-dpi` set to the real DPI and `sens-mult = dpi/1000`, the
+effective raw-input multiplier equals `LUT_Y` exactly. Profiles with
+`UseMouseDpi=false` (official presets 15/16 and legacy `.ccurve`) have
+`LUT_X = curve_x * 1000/live_dpi`; `apply.sh`/the helper regenerates them
+for the live DPI. Features not part of the static LUT (smoothing, Dimension,
+angle snapping, Independent metric/bias, hand-accel modulation, separate
+H/V shapes) are detected and listed; unsupported official presets 9–14 and
+17 are refused unless `--allow-unsupported` is passed. See
+`docs/11-custom-curve-presets.md` for all 18 exact official presets,
+provenance/SHA-256 manifest, curve model, legacy `.ccurve` semantics,
+generated LUT error table, and unsupported-feature details.
 
 ## Build, install, uninstall
 
@@ -303,6 +306,8 @@ On Fedora, see `fedora/README.md` for the uninstall block.
 | --- | --- |
 | `driver/` | patched kernel module sources (upstream `main` + local changes) |
 | `driver/tests/` | upstream test suite + `stability.test.c` + `synchronous_gain.test.c` + `magnitude.test.c` + `lut.test.c` (76 tests total) |
+| `presets/` | `maccel_curve.py` standalone `.cc4`/`.ccurve` evaluator + LUT helper, exact official `.cc4` definitions under `presets/official/` with SHA-256 manifest, generated `*.lut` tables, `apply.sh` wrapper |
+| `presets/tests/` | helper tests (28 tests) + runtime Custom Curve `GetY` reference values + legacy `.ccurve` fixtures |
 | `patches/00-local-changes.patch` | diff against upstream `main` |
 | `tests/uinput_isolation.c` | end-to-end two-mouse test (solo / interleaved / stress / buttons) |
 | `tests/bench.c` | per-report cost benchmark |

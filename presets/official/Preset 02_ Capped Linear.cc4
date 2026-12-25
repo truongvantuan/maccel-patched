@@ -1,0 +1,75 @@
+{
+  "Id": "546bd876-d5fc-4645-84e2-22307862cf41",
+  "Name": "Preset 2: Capped Linear",
+  "Description": null,
+  "EditingVerticalCurve": false,
+  "XCurve": {
+    "LeftSlopeMode": "Flat",
+    "CustomLeftSlope": 0,
+    "RightSlopeMode": "Flat",
+    "CustomRightSlope": 0,
+    "Points": [
+      "0|0.5|0.5",
+      "30|1|0.5"
+    ]
+  },
+  "RotationMode": "Both",
+  "RotationHorizontal": 0,
+  "RotationVertical": 0,
+  "AngleSnappingMode": "Legacy",
+  "AngleSnappingHorizontal": 0,
+  "AngleSnappingVertical": 0,
+  "InputSpeedMetric": "Euclidean",
+  "InputSmoothingTimeMs": 0,
+  "HandAccelScaleOn": "Acceleration",
+  "HandAccelTarget": "Velocity",
+  "HandAccelDetectionSmoothing": "Normal",
+  "HandAccelScale": 0,
+  "HandAccelLimit": 2,
+  "BiasMode": 0,
+  "BiasCurve": {
+    "Points": [
+      "0|0|0.5",
+      "90|1|0.5"
+    ]
+  },
+  "Dimension": {
+    "Points": [
+      1,
+      0,
+      0.7071067811865476,
+      0.7071067811865476,
+      6.123233995736766E-17,
+      1,
+      -0.7071067811865475,
+      0.7071067811865476,
+      -1,
+      1.2246467991473532E-16,
+      -0.7071067811865477,
+      -0.7071067811865475,
+      -1.8369701987210297E-16,
+      -1,
+      0.7071067811865474,
+      -0.7071067811865477
+    ],
+    "Mode": "Norm",
+    "Shape": 0,
+    "Weights": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "OutputSmoothingTimeMs": 0,
+  "InvertHorizontal": false,
+  "InvertVertical": false,
+  "UseFixedTiming": false,
+  "UseMouseDpi": true,
+  "NormalizeOutput": false,
+  "IsNew": false
+}

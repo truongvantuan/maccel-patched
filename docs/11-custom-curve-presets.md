@@ -1,96 +1,305 @@
 # Custom Curve presets → maccel LUT (mode 5)
 
-Source: [Custom Curve User Guide — Preset Guide](https://mouseacceleration.com/user_guide.html#presets)
-(fetched 2026-12-25). The guide describes 18 presets (0–17); the page embeds
-an SVG preview of each curve. No official numeric preset exports are
-published there, so the velocity-only presets below were reconstructed from
-the preview charts.
+This tree includes the exact **official Custom Curve 4** preset definitions
+and a standalone core helper, `presets/maccel_curve.py`, that parses `.cc4`
+and legacy `.ccurve` profiles, evaluates their curves exactly as Custom
+Curve does, and generates mode-5 LUT tables for maccel.
 
-## How the curves were extracted
+The helper does not port non-core desktop features (hand-acceleration
+modulation, directional bias, per-axis H/V curves, smoothing, Dimension,
+angle snapping, or rules). Profiles that need those features are parsed and
+shown, but refused for LUT generation by default.
 
-The preview SVGs use a fixed plot area with axes at `x=12.3`, `y=110.8`
-(viewBox 160×120), 201 samples per curve. Calibration:
+## Official preset provenance
 
-- **X = velocity 0–35 inches/sec** (linear). Confirmed by Preset 4
-  *Offset Linear*, whose kink lands at exactly 5 in/s (14.3% across), and
-  by Preset 6 *Uncapped Linear* being exactly linear in X.
-- **Y = sensitivity 0–2.4** (linear, 46.2 px/unit). Confirmed by Preset 0
-  *Bypass* and Preset 17 sitting at y=64.6 → 1.0, Preset 7 *Precision*
-  starting at y=110.8 → 0.0 ("starts at zero"), and most presets capping at
-  y=18.5 → 2.0.
-- Each curve was downsampled with RDP tolerance 0.002 sensitivity → 2–28
-  points per preset; X rounded to 0.001, Y to 0.0001. The preview SVG itself
-  rounds coordinates to 0.1 px (~0.002 sensitivity), so these tables are
-  approximate representations of the published preview, not official
-  Custom Curve `.ccurve` exports.
+The 18 definitions were recovered from the installed Custom Curve
+application's Avalonia resource bundle at `/Assets/Presets/Preset *.cc4`
+(application build 4.8.299) and copied byte-for-byte to
+`presets/official/`. `presets/official/manifest.json` records, for every
+preset:
 
-## Presets available as LUT files (`presets/*.lut`)
+- preset id and slug (`00-bypass` … `17-hand-accel-sensitivity-modulation`)
+- original application asset path
+- local filename
+- SHA-256 and byte length.
 
-Apply with the patched CLI:
+The helper verifies/uses the original names in `presets/official/`; the
+tests also verify every SHA-256. These are official numeric definitions, not
+approximations reconstructed from the guide's SVG previews.
+
+## Exact `.cc4` curve model
+
+A `.cc4` curve has control points stored as `x|y|weight` or `x|y|weight|e`
+(Edge) and `LeftSlopeMode`/`RightSlopeMode` values `Flat`, `Linear`, or
+`Custom` with custom slopes.
+
+The evaluator matches Custom Curve's `CurveViewModel.GetY(double)`:
+
+1. Expand each Edge control point into **three** identical control points
+   with effective weight `0.5`; non-Edge weights are clamped to
+   `[1e-8, 1.0]`.
+2. Build `m + 4` clamped uniform cubic B-spline knots: four zeros, four
+   ones, and internal knots `(i - 3) / (m - 3)` for `m` expanded points.
+3. Evaluate the degree-3 recursive basis (zero-denominator guard `1e-6`),
+   form the weighted X/Y averages, and clamp X between the first and last
+   control X.
+4. Sample at **512** parameter values `t = i / 511` (`i=0..511`).
+5. Endpoint slopes:
+   - `Flat` → `0`
+   - `Custom` → `CustomLeftSlope` / `CustomRightSlope`
+   - `Linear` → slope of the first two / last two samples.
+6. `GetY(x)` linearly interpolates between the 512 samples using the app's
+   binary search, extrapolates linearly outside the first/last sample with
+   the endpoint slope, and clamps negative output to `0`.
+
+The helper additionally clamps Y to the driver LUT range `[0.01, 64]`.
+The evaluator was tested against runtime `GetY()` values from the official
+application at full double precision for all 18 preset curves (max difference
+≤ `4.4e-16`).
+
+### Custom Curve X units and maccel normalization
+
+maccel normalizes input speed to normalized counts/ms at 1000 DPI:
+
+```text
+v_norm = raw_counts_per_ms * 1000 / input_dpi
+raw_output_sensitivity = sens_mult * (1000 / input_dpi) * LUT_Y(v_norm)
+```
+
+- Official presets 1–14 have `UseMouseDpi: true`: the curve X axis is
+  **inches/s**, which is exactly `v_norm` when `input-dpi` matches the
+  mouse. LUT X is the curve X unchanged and is DPI-independent.
+- Presets 0, 15, 16 have `UseMouseDpi: false`: the curve X axis is raw
+  **counts/ms**, so `LUT_X = curve_x * 1000 / input_dpi`. Their LUT tables
+  depend on the device DPI. Preset 0 is constant, so it is unaffected in
+  practice.
+- With `sens-mult = input_dpi / 1000`, the effective raw-input sensitivity
+  equals `LUT_Y` exactly. The helper/`apply.sh` sets this by default; an
+  explicit `SENS_MULT=<value>` override still works.
+- `yx-ratio` is set to the profile's required Y/X ratio: `1.0` for official
+  presets, or the legacy `.ccurve`/scaled-vertical factor when representable.
+- Presets 15 and 16 have `UseFixedTiming: true`; the user guide notes they
+  assume a **1000 Hz** polling interval (and Preset 16's Source-engine curve
+  is defined at 1000 FPS; scale its velocity points by `FPS / 1000` when
+  matching another frame rate). maccel uses actual report timestamps rather
+  than a fixed divisor, so keep the device at 1000 Hz for closest matching.
+
+## LUT generation (≤128 points)
+
+Mode 5 allows at most 128 rows; the driver clamps X to `[0, 16384]`, Y to
+`[0.01, 64]`, sorts rows, and merges rows whose X difference is less than
+`0.0001` (later Y wins). The helper generates tables as follows:
+
+1. Build the exact clamped target polyline in LUT-X space from all 512
+   curve samples, extrapolation endpoints, domain endpoints, and clamp
+   crossings.
+2. Trim constant leading/trailing tails (the driver holds the first/last
+   point flat, so this is exact).
+3. Run priority-queue Ramer–Douglas–Peucker splitting at maximum deviation,
+   with continuous split positions when target vertices are closer than the
+   driver minimum X spacing. Segments narrower than `0.0001` are respected;
+   a small margin (`1e-8`) guarantees rounded values survive the driver
+   merge rule.
+4. Refine Y coordinates with minimax coordinate descent and adjacent-pair
+   refinement to reduce worst-case error.
+5. Format X/Y with up to 9 decimal places, **always keeping a decimal
+   point** (a bare integer is raw fixed-point in `params.h`), and verify via
+   an exact Python model of the driver's fixed-point preparation and
+   evaluation.
+
+Static `.lut` files in `presets/` are generated at `DPI=1600` with these
+settings. For `UseMouseDpi: false` profiles (15/16), `apply.sh` and
+`maccel_curve.py apply` regenerate the table for the live `INPUT_DPI`
+instead of relying on the 1600-DPI reference file.
+
+### Generated table errors
+
+Worst-case driver-LUT error against the exact Custom Curve target on
+`[0, 16384]` at 1600 DPI (from `generate --format json`):
+
+| Preset | File | LUT points | Max error |
+| ---: | --- | ---: | ---: |
+| 0 Bypass | `00-bypass.lut` | 1 | 0 |
+| 1 Natural | `01-natural.lut` | 128 | `1.304e-05` |
+| 2 Capped Linear | `02-capped-linear.lut` | 2 | `2.068e-09` |
+| 3 Quadratic | `03-quadratic.lut` | 128 | `1.208e-05` |
+| 4 Offset Linear | `04-offset-linear.lut` | 2 | `5.561e-09` |
+| 5 S-Shaped | `05-s-shaped.lut` | 128 | `1.525e-05` |
+| 6 Uncapped Linear | `06-uncapped-linear.lut` | 2 | `1.774e-07` |
+| 7 Precision | `07-precision.lut` | 128 | `3.553e-05` |
+| 8 Jump | `08-jump.lut` | 128 | `4.275e-04` |
+| 15 Windows EPP | `15-windows-epp.lut` | 128 | `2.205e-04` |
+| 16 Power Curve | `16-power-curve.lut` | 128 | `2.774e-05` |
+
+Presets 8 and 15 are the largest errors because of the very steep Jump
+transition (min-width driver segment constraint) and the many Edge corners
+in the Windows EPP curve, respectively. Presets 2, 4 and 6 are essentially
+exact linear/segment tables. Preset 0 (single point 1.0) is also equivalent
+to mode 3 `no_accel` or an empty LUT; its `.lut` is provided for completeness.
+
+## Supported official presets
+
+Apply with the helper wrapper:
 
 ```bash
 presets/apply.sh --list
-presets/apply.sh 01-natural            # exact Custom Curve scaling
-SENS_MULT=0.8 presets/apply.sh natural # or scale global sensitivity yourself
-maccel set mode linear                 # back to daily Linear
+presets/apply.sh 01-natural                 # exact scaling, live DPI
+SENS_MULT=0.8 presets/apply.sh 05-s-shaped  # override global sensitivity
+maccel set mode linear; maccel set param sens-mult 0.62   # back to daily
 ```
 
-`apply.sh` loads `LUT_X/LUT_Y`, sets mode 5, and (unless `SENS_MULT` is given)
-sets `sens-mult = input-dpi/1000` so the effective output is `raw * preset Y`
-— the same convention Custom Curve uses (normalized X = inches/sec =
-counts/ms at 1000 DPI). Restoring daily Linear needs
-`maccel set mode linear` and `maccel set param sens-mult 0.62` (this
-machine; `apply.sh` prints the previous value it replaced).
+`presets/apply.sh` delegates to `presets/maccel_curve.py apply`, which
+reads live `INPUT_DPI`, regenerates the LUT, writes `LUT_X`, `LUT_Y`,
+`MODE=5`, `SENS_MULT`, and `YX_RATIO` to sysfs, and writes the matching
+reset scripts in `/var/opt/maccel/resets/`:
 
-| Preset | File | Points | Range (in/s → sensitivity) | Notes |
-| ---: | --- | ---: | --- | --- |
-| 1 | `01-natural.lut` | 20 | 0→1.000, 35→1.998 | Smooth asymptote toward 2.0 |
-| 2 | `02-capped-linear.lut` | 4 | 0→1.000, cap 2.0 at ~29 in/s | Straight ramp + hard cap |
-| 3 | `03-quadratic.lut` | 16 | 0→1.000, 35→1.998 | Concave-up ramp |
-| 4 | `04-offset-linear.lut` | 6 | flat 1.0 to 5 in/s, cap 2.0 ~29 in/s | Offset Linear (kink at 5 in/s) |
-| 5 | `05-s-shaped.lut` | 24 | 0→1.000, 35→1.998 | Sigmoid S-curve |
-| 6 | `06-uncapped-linear.lut` | 2 | 0→1.333, 35→2.132 | Linear, no cap |
-| 7 | `07-precision.lut` | 25 | 0→0.010 (source 0), 35→1.998 | Steep low-speed rise; Y clamped to LUT min 0.01 |
-| 8 | `08-jump.lut` | 17 | flat 1.5, jumps near 25–30 in/s to 2.0 | Most speeds static |
-| 15 | `15-windows-epp.lut` | 28 | 0→0.431, 35→2.004 | Windows EPP preview; guide says use 1000 Hz polling |
-| 16 | `16-power-curve.lut` | 17 | 0→1.465, 35→2.017 | Guide: scale X by in-game FPS/1000; preview at 1000 |
+- `set_last_LUT_X_value.sh` / `set_last_LUT_Y_value.sh` (raw comma-separated
+  fixed-point table in quotes, matching the patched maccel CLI format)
+- `set_last_MODE_value.sh` (`5`)
+- `set_last_SENS_MULT_value.sh` (raw fixed-point `input-dpi/1000` or override)
+- `set_last_YX_RATIO_value.sh` (profile ratio).
 
-These are `LUT_X`/`LUT_Y` tables in normalized inches/sec and sensitivity
-multiplier units; load them with the patched CLI (`maccel set lut-x/lut-y`,
-`maccel set mode lut`) or `presets/apply.sh`.
+| Preset | Slug / static file | Curve summary | LUT notes |
+| ---: | --- | --- | --- |
+| 0 | `00-bypass` / `00-bypass.lut` | flat 1.0 | mode 3 `no_accel` is equivalent |
+| 1 | `01-natural` / `01-natural.lut` | 0→30 in/s, 0.5→1.0 | smooth asymptote |
+| 2 | `02-capped-linear` / `02-capped-linear.lut` | 0→30 in/s, 0.5→1.0 | linear + cap |
+| 3 | `03-quadratic` / `03-quadratic.lut` | 0→30 in/s, 0.5→1.0 | mid point at 15,0.5 |
+| 4 | `04-offset-linear` / `04-offset-linear.lut` | 5→30 in/s, 0.5→1.0 | flat below 5 in/s |
+| 5 | `05-s-shaped` / `05-s-shaped.lut` | 0→30 in/s, 0.5→1.0 | S-curve |
+| 6 | `06-uncapped-linear` / `06-uncapped-linear.lut` | 0→30 in/s, 0.5→0.75 | RightSlope Linear continues; LUT clamps at Y=64 |
+| 7 | `07-precision` / `07-precision.lut` | 0→60 in/s, 0→1.0 | duplicate X=0 points; low Y clamps to LUT min 0.01 |
+| 8 | `08-jump` / `08-jump.lut` | 0→40 in/s, 1.0→1.333 | steep jump near X=40 |
+| 15 | `15-windows-epp` / `15-windows-epp.lut` | curve X 1.505→500 counts/ms, Y 0.568→2.642; custom right slope `4.747e-5` | `UseMouseDpi:false`, `UseFixedTiming:true`; static file assumes DPI=1600 |
+| 16 | `16-power-curve` / `16-power-curve.lut` | curve X 0→500 counts/ms, Y 0→1.364; custom right slope `1.0193e-4` | `UseMouseDpi:false`, `UseFixedTiming:true`; static file assumes DPI=1600; guide FPS scaling |
 
-## Presets not provided as LUT (not equivalent on this driver)
+These `.lut` files are in the same `X=…` / `Y=…` line format used by the
+patched CLI (`maccel set lut-x/lut-y`). Comments at the top record source,
+SHA-256, DPI scope, point count, and max error.
 
-| Preset | Why not a static LUT |
+## Official presets not representable on a single velocity LUT
+
+The helper refuses these without `--allow-unsupported`, listing the exact
+features from the `.cc4`:
+
+| Preset | Why not a static mode-5 LUT |
 | ---: | --- |
-| 0 Bypass | Built-in **mode 3 `no_accel`** already is bypass (or empty LUT identity). |
-| 9 Modulated Precision | Static curve is identical to Preset 7, **plus Hand Accel Modulation** (sensitivity driven by physical hand acceleration). Our driver is velocity-only; shipping the static curve would omit the defining feature. |
-| 10 Modulated Jump | Static curve identical to Preset 8, plus Hand Accel Modulation; same limitation. |
-| 11–14 Developer's Curves 1–4 | Each has **two separate H/V curves** (`#FC953A` + `#39DBFD`) and uses Independent Metric / Directional Bias / Dimension. maccel has one shared velocity curve plus only a constant `yx-ratio`; a single LUT cannot reproduce both directional shapes. |
-| 17 Hand Accel Sensitivity Modulation | Static sensitivity 1.0; effect exists only via physical acceleration modulation (3D/vector meter), which our driver does not implement. Flat LUT would just be bypass. |
+| 9 Modulated Precision | `HandAccelScale=-2` hand-acceleration modulation, which the driver does not model. |
+| 10 Modulated Jump | `HandAccelScale=1` hand-acceleration modulation. |
+| 11 Developer's Curve 1 | Separate X/Y curves + `InputSpeedMetric=Independent` (per-axis velocity / directional curl). |
+| 12 Developer's Curve 2 | Separate X/Y curves, bias 100, hand accel, input/output smoothing, Dimension shape/target. |
+| 13 Developer's Curve 3 | Separate X/Y curves, bias 100, input smoothing. |
+| 14 Developer's Curve 4 | Separate X/Y curves, bias 100, input smoothing. |
+| 17 Hand Accel Sensitivity Modulation | `HandAccelScale=1` hand-acceleration target/sensitivity modulation. |
 
-## Relation to built-in maccel modes
+`--allow-unsupported` can still generate a static table from the X curve
+for inspection/experiments; the output is marked as partial/warning and is
+**not** equivalent to the official preset.
 
-- **Preset 0 Bypass** ↔ mode 3 `no_accel`.
-- **Preset 1 Natural** ↔ similar to mode 1 `natural`.
-- **Preset 2 Capped Linear / 6 Uncapped Linear** ↔ mode 0 `linear`: capped
-  linear corresponds to `offset=0` + `output_cap`; uncapped to `offset=0`,
-  `output_cap=0` (with `sens-mult` scaled for the 1.333 base).
-- **Preset 4 Offset Linear** ↔ mode 0 supports offset, but its non-zero-offset
-  formula is `accel·(v−offset)²/v`, not a pure linear ramp; LUT is exact to the
-  preview.
-- **Preset 5 S-Shaped** ↔ mode 2 `synchronous` / mode 4 `synchronous-gain`.
-- **Preset 15 Windows EPP** ↔ mode 0 Linear Windows fit or mode 4 gain fit
-  documented in [03](03-modes-and-configuration.md); the LUT file matches
-  this preview curve directly.
-- Everything velocity-only (1–8, 15, 16) is reproducible by mode 5 LUT; the
-  excluded presets need new driver features (hand-accel modulation or
-  per-axis H/V curves with bias).
+## Legacy `.ccurve` (Custom Curve 3) support
+
+`maccel_curve.py` also accepts legacy `.ccurve` files (for `show`, `eval`,
+`generate`, `apply`, and `plot`). The format has six curve rows plus
+optional settings rows:
+
+```text
+row 1: horizontal X values (whitespace separated)
+row 2: horizontal Y values
+row 3: horizontal corner flags (0/1)
+row 4: vertical X values
+row 5: vertical Y values
+row 6: vertical corner flags (0/1)
+rows 7+: legacy settings (ratio, rotation, metric, fixed timing, ...)
+```
+
+The conversion matches the observed Custom Curve 4 importer behavior:
+
+- each retained point gets `Weight=0.5`; a corner flag `1` becomes `Edge`
+  (which expands to three control points in the CC4 evaluator);
+- for an axis with 3 or more points, the **last input point is not kept as
+  a control point** — it is used only to compute the trailing right slope;
+  for exactly 2 points both are kept;
+- `LeftSlopeMode=Flat`; `RightSlopeMode=Custom`; the right slope is computed
+  from that axis's last two original input points and clamped to `[-1, 1]`;
+  if `dx == 0`, `dy != 0` gives `±1` and `dx == dy == 0` gives `NaN` (the
+  helper rejects NaN slope during LUT generation);
+- `UseMouseDpi=false`, so LUT X is scaled from raw counts/ms by
+  `1000 / input_dpi` and regenerated for the live DPI by `apply`;
+- first legacy settings line token 0 is the vertical/horizontal scaling
+  ratio. When the vertical curve is a scalar multiple of the horizontal
+  curve (including its trailing slope), the helper represents it with
+  maccel's `yx-ratio`; otherwise separate H/V shapes are unsupported;
+- second legacy settings line token 0 selects the metric (`0` = Independent,
+  otherwise Euclidean). `Independent` is rejected for exact LUT generation
+  because mode 5 uses Euclidean speed magnitude; `Euclidean` is supported;
+- other recognized legacy settings set rotation, bias, or fixed timing.
+  Nonzero rotation/bias are reported as unsupported; fixed timing is noted
+  because maccel uses measured report timing (keep 1000 Hz assumptions);
+- legacy settings are informational and stored/shown by the helper; their
+  raw lines are printed by `show`.
+
+The earlier `maccel_curve` clone in this project treated `.ccurve` points as
+a Bézier control polygon; that was approximate. The helper now reproduces
+the official importer's B-spline conversion and was tested against runtime
+Custom Curve 4 `GetY()` values for the legacy sample embedded in the
+upstream test (including duplicate X values) and additional corner/slope/
+ratio fixtures.
+
+## Standalone helper usage
+
+```bash
+python3 presets/maccel_curve.py list                 # all 18 presets + LUT status
+python3 presets/maccel_curve.py list --json
+python3 presets/maccel_curve.py show 1               # points, slopes, features, notes
+python3 presets/maccel_curve.py show path/to/file.ccurve --dpi 1600
+python3 presets/maccel_curve.py eval 1 0 10 30        # exact app GetY(x) samples
+python3 presets/maccel_curve.py eval 1 0.0 10.0 --lut-x --dpi 1600
+python3 presets/maccel_curve.py generate 01-natural --out presets/01-natural.lut
+python3 presets/maccel_curve.py generate /path/file.ccurve --dpi 1600 --format json
+python3 presets/maccel_curve.py generate 15-windows-epp --dpi 3200 --format raw
+python3 presets/maccel_curve.py apply 15-windows-epp  # live sysfs + reset scripts
+python3 presets/maccel_curve.py apply 05-s-shaped --dry-run --sysfs-dir /tmp/fake
+python3 presets/maccel_curve.py plot 05-s-shaped /tmp/s-shaped.svg
+```
+
+Preset lookup accepts id (`1`), two-digit id (`01`), full slug
+(`01-natural`), slug suffix (`natural`, `windows-epp`), or a filesystem path
+to `.cc4`/`.ccurve`. `--format lut` emits decimal `X=`/`Y=` lines (with a dot
+in every value); `--format raw` emits comma-separated raw fixed-point
+integers for direct sysfs use; `--format json` includes metadata, points,
+raw values, prepared rows, slopes, and worst-case error.
+
+`apply` writes sysfs directly (default `/sys/module/maccel/parameters`) and
+reset scripts (default `/var/opt/maccel/resets`) using the same raw
+fixed-point format as the patched CLI. It prints the previous values and a
+restore command. `--sysfs-dir` and `--reset-dir` allow safe dry-run/fake
+testing; `--no-reset-scripts` skips persistence if desired.
 
 ## Verification
 
-- `presets/apply.sh 01-natural` tested live on the current module:
-  `maccel get mode` → Look-up Table, `LUT_X/LUT_Y` readback match the file,
-  effective `sens-mult` set to 1.6 at 1600 DPI, sysfs MODE=5, then restored to
-  daily Linear (`MODE=0`, `sens-mult 0.62`, empty LUT, reset scripts restored,
-  profile diff identical).
+- `cd driver && make test` — driver suite (unchanged; includes mode-5 LUT
+  sanitization, merge, slope, precision tests).
+- `python3 -m unittest discover -s presets/tests -v` — helper tests,
+  including:
+  - all 18 official `.cc4` curves against full-precision application
+    `GetY()` runtime reference samples (X and Y curves)
+  - legacy `.ccurve` fixtures against application reference samples
+  - exact legacy conversion semantics (last-point slope anchor, Edge flags,
+    slope clamp, ratio/yx-ratio, Independent metric rejection)
+  - fixed-point formatting/parsing, driver sort/clamp/merge/slope/evaluation
+    simulation
+  - LUT size, driver spacing, static-file equality, max-error bounds, and
+    DPI scaling
+  - fake-sysfs apply + reset-script contents and CLI commands.
+- The Python driver simulation was also checked against a C harness compiled
+  directly with `driver/accel.h`/`driver/accel/lut.h`; all evaluated raw
+  fixed-point values matched exactly.
+- Live verification on this machine (2026-12-25): `presets/apply.sh
+  01-natural` and `presets/apply.sh 15-windows-epp` at live 1600 DPI wrote
+  `MODE=5`, `SENS_MULT=6871947674` (1.6), `YX_RATIO=4294967296`, and the
+  expected 128-row raw LUT tables (`maccel get mode` → Look-up Table;
+  sysfs readback and reset scripts matched the generated raw values). Daily
+  state was restored exactly: `MODE=0`, `SENS_MULT=2662879724` (0.62),
+  `YX_RATIO=4294967296` (1.0), `INPUT_DPI=6871947673600` (1600), empty
+  `LUT_X`/`LUT_Y`, and the original 7 reset scripts (contents, modes, mtimes
+  and owners identical to the pre-test backup).

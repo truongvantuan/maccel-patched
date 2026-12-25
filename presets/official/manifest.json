@@ -1,0 +1,164 @@
+[
+  {
+    "id": 0,
+    "slug": "00-bypass",
+    "name": "Preset 0: Bypass",
+    "asset_path": "/Assets/Presets/Preset 0_Bypass.cc4",
+    "file": "Preset 0_Bypass.cc4",
+    "sha256": "577f542dbb87868bdddbc44feb857915db7d2bc14a07d14aa7351f1d42214eae",
+    "bytes": 1595
+  },
+  {
+    "id": 1,
+    "slug": "01-natural",
+    "name": "Preset 1: Natural",
+    "asset_path": "/Assets/Presets/Preset 01_ Natural Curve.cc4",
+    "file": "Preset 01_ Natural Curve.cc4",
+    "sha256": "248483aac19f5fab10c0d2fc823f0ecc0ad4e97054b4c03378ab93c1188dbc2b",
+    "bytes": 1616
+  },
+  {
+    "id": 2,
+    "slug": "02-capped-linear",
+    "name": "Preset 2: Capped Linear",
+    "asset_path": "/Assets/Presets/Preset 02_ Capped Linear.cc4",
+    "file": "Preset 02_ Capped Linear.cc4",
+    "sha256": "ca92d1b8303ed34c5b7cecfb1c104e5384505df040ba3ad7ca8f31804b2a9371",
+    "bytes": 1603
+  },
+  {
+    "id": 3,
+    "slug": "03-quadratic",
+    "name": "Preset 3: Quadratic",
+    "asset_path": "/Assets/Presets/Preset 03_ Quadratic.cc4",
+    "file": "Preset 03_ Quadratic.cc4",
+    "sha256": "08e39783328caaa07c6d584838830d648759f665da89e5f25d27b45cb5c24f67",
+    "bytes": 1620
+  },
+  {
+    "id": 4,
+    "slug": "04-offset-linear",
+    "name": "Preset 4: Offset Linear",
+    "asset_path": "/Assets/Presets/Preset 04_ Offset Linear.cc4",
+    "file": "Preset 04_ Offset Linear.cc4",
+    "sha256": "ee3b81a02e130a4020d028ce828c58013954df3227d2bec4e53834996e76a031",
+    "bytes": 1603
+  },
+  {
+    "id": 5,
+    "slug": "05-s-shaped",
+    "name": "Preset 5: S-Shaped",
+    "asset_path": "/Assets/Presets/Preset 05_ S-Shaped.cc4",
+    "file": "Preset 05_ S-Shaped.cc4",
+    "sha256": "6a945c0db6c9367a233a2b396c92c569567be9e01158711fa7ad5a7510abecab",
+    "bytes": 1638
+  },
+  {
+    "id": 6,
+    "slug": "06-uncapped-linear",
+    "name": "Preset 6: Uncapped Linear",
+    "asset_path": "/Assets/Presets/Preset 06_ Uncapped Linear.cc4",
+    "file": "Preset 06_ Uncapped Linear.cc4",
+    "sha256": "d3c78ac3785948c18a394341528a7700dad9704949a8ad4019251e371eb20381",
+    "bytes": 1610
+  },
+  {
+    "id": 7,
+    "slug": "07-precision",
+    "name": "Preset 7: Precision",
+    "asset_path": "/Assets/Presets/Preset 07_ Precision.cc4",
+    "file": "Preset 07_ Precision.cc4",
+    "sha256": "5e308d9af631fe4db999cc35c8e5d522114b423dd40ebf6e19362f320ab91c99",
+    "bytes": 1615
+  },
+  {
+    "id": 8,
+    "slug": "08-jump",
+    "name": "Preset 8: Jump",
+    "asset_path": "/Assets/Presets/Preset 08_ Jump.cc4",
+    "file": "Preset 08_ Jump.cc4",
+    "sha256": "80135faf18be049e13009407fef657cb9196165ab0ebef50343407268901ec7e",
+    "bytes": 1615
+  },
+  {
+    "id": 9,
+    "slug": "09-modulated-precision",
+    "name": "Preset 9: Modulated Precision",
+    "asset_path": "/Assets/Presets/Preset 09_ Modulated Precision.cc4",
+    "file": "Preset 09_ Modulated Precision.cc4",
+    "sha256": "de320dfd154ca6770350694792af4c77b1b061d9b04e6b58d46e61b0a1a213fe",
+    "bytes": 1632
+  },
+  {
+    "id": 10,
+    "slug": "10-modulated-jump",
+    "name": "Preset 10: Modulated Jump",
+    "asset_path": "/Assets/Presets/Preset 10_ Modulated Jump.cc4",
+    "file": "Preset 10_ Modulated Jump.cc4",
+    "sha256": "03d33cf0605f23dd8977727fa46bb0d4274831a23e21cf676827abe15ec2c1f7",
+    "bytes": 1626
+  },
+  {
+    "id": 11,
+    "slug": "11-developers-curve-1",
+    "name": "Preset 11: Developer's Curve 1",
+    "asset_path": "/Assets/Presets/Preset 11_ Developer's Curve 1.cc4",
+    "file": "Preset 11_ Developer's Curve 1.cc4",
+    "sha256": "3448a24a8a9a68ef9e3f19fe06ce3e55d968e558876bf294403bae400c0545c0",
+    "bytes": 1859
+  },
+  {
+    "id": 12,
+    "slug": "12-developers-curve-2",
+    "name": "Preset 12: Developer's Curve 2",
+    "asset_path": "/Assets/Presets/Preset 12_ Developer's Curve 2.cc4",
+    "file": "Preset 12_ Developer's Curve 2.cc4",
+    "sha256": "4adc1a540586c09a5ea24b53429841a619a4cb58f611bcf55cc7b3cc9a4191c1",
+    "bytes": 1982
+  },
+  {
+    "id": 13,
+    "slug": "13-developers-curve-3",
+    "name": "Preset 13: Developer's Curve 3",
+    "asset_path": "/Assets/Presets/Preset 13_ Developer's Curve 3.cc4",
+    "file": "Preset 13_ Developer's Curve 3.cc4",
+    "sha256": "82dda65749d4480652abf255a7fb5350ebb7ceb67d2a8ad1c8f9c12d7e2a72a7",
+    "bytes": 1888
+  },
+  {
+    "id": 14,
+    "slug": "14-developers-curve-4",
+    "name": "Preset 14: Developer's Curve 4",
+    "asset_path": "/Assets/Presets/Preset 14_ Developer's Curve 4.cc4",
+    "file": "Preset 14_ Developer's Curve 4.cc4",
+    "sha256": "12bd4e81bcd9d2ec3744f9879b38a4677f6d013815833af9eace2bb224c47120",
+    "bytes": 1878
+  },
+  {
+    "id": 15,
+    "slug": "15-windows-epp",
+    "name": "Preset 15: Windows Enhance Pointer Precision",
+    "asset_path": "/Assets/Presets/Preset 15_ Windows Enhance Pointer Precision.cc4",
+    "file": "Preset 15_ Windows Enhance Pointer Precision.cc4",
+    "sha256": "3d875a4b462d266deefffafd0e35b7c6432820608495e40e365c4a29d36e3fdb",
+    "bytes": 2350
+  },
+  {
+    "id": 16,
+    "slug": "16-power-curve",
+    "name": "Preset 16: Power Curve (Exponent 0.05)",
+    "asset_path": "/Assets/Presets/Preset 16_ Power Curve (Exponent 0.05).cc4",
+    "file": "Preset 16_ Power Curve (Exponent 0.05).cc4",
+    "sha256": "bd991b28c95d71630546d73a5e0bb1eaa06ccc4f2391f8dadf47108328f0d684",
+    "bytes": 1992
+  },
+  {
+    "id": 17,
+    "slug": "17-hand-accel-sensitivity-modulation",
+    "name": "Preset 17: Hand Accel Sensitivity Modulation",
+    "asset_path": "/Assets/Presets/Preset 17_ Hand Accel Sensitivity Modulation.cc4",
+    "file": "Preset 17_ Hand Accel Sensitivity Modulation.cc4",
+    "sha256": "7bd9f2d7f63937ddce37d436630498bc806ce566a77ecd472f00be2cc3ee0936",
+    "bytes": 1631
+  }
+]
