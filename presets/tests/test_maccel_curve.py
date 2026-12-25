@@ -22,7 +22,7 @@ import maccel_curve as mc  # noqa: E402
 
 REFERENCE = json.loads((HERE / "reference.json").read_text(encoding="utf-8"))
 MANIFEST = json.loads((mc.MANIFEST_PATH).read_text(encoding="utf-8"))
-SUPPORTED_IDS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 15, 16}
+SUPPORTED_IDS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 17}
 UNSUPPORTED_IDS = set(range(18)) - SUPPORTED_IDS
 
 # Generous bounds that still catch any major regression; exact measured values
@@ -37,9 +37,14 @@ MAX_ERROR_BOUNDS = {
     6: 1e-5,
     7: 5e-5,
     8: 5e-4,
+    10: 5e-4,
     11: 5e-5,
+    12: 5e-5,
+    13: 5e-5,
+    14: 5e-5,
     15: 3e-4,
     16: 5e-5,
+    17: 1e-6,
 }
 
 
@@ -215,7 +220,7 @@ class ClassificationTests(unittest.TestCase):
     def test_unsupported_presets_need_explicit_force_to_generate(self) -> None:
         profile, _ = mc.load_profile("8")
         self.assertEqual(mc.profile_unsupported_reasons(profile), [])
-        for pid in (9, 10, 12, 13, 14, 17):
+        for pid in (9,):
             profile, _ = mc.load_profile(str(pid))
             with self.assertRaises(ValueError):
                 mc.generate_profile_lut(profile, dpi=1600.0)
@@ -321,6 +326,32 @@ class LutGenerationTests(unittest.TestCase):
                 self.assertEqual(parsed["Y"], [p["y_raw"] for p in result.horizontal.points])
                 self.assertEqual(parsed["VX"], [p["x_raw"] for p in result.vertical.points])
                 self.assertEqual(parsed["VY"], [p["y_raw"] for p in result.vertical.points])
+                for key, value in (
+                    ("bias_mode", result.bias_mode),
+                    ("in_smooth", result.in_smooth),
+                    ("out_smooth", result.out_smooth),
+                    ("smooth_hand", result.smooth_hand),
+                    ("hand_axl_scale", result.hand_axl_scale),
+                    ("hand_axl_cap", result.hand_axl_cap),
+                ):
+                    self.assertEqual(
+                        parsed[key],
+                        mc.parse_fpt_token(mc.format_decimal9(value)),
+                        f"{entry['slug']} {key}",
+                    )
+                self.assertEqual(parsed["hand_axl_mode"], result.hand_axl_mode)
+                self.assertEqual(parsed["hand_axl_target"], result.hand_axl_target)
+                self.assertEqual(parsed["dimension_target"], result.dimension_target)
+                if result.bias_table:
+                    self.assertEqual(
+                        parsed["bias_table"],
+                        [mc.parse_fpt_token(mc.format_decimal9(v)) for v in result.bias_table],
+                    )
+                if result.dimension_table:
+                    self.assertEqual(
+                        parsed["dimension_table"],
+                        [mc.parse_fpt_token(mc.format_decimal9(v)) for v in result.dimension_table],
+                    )
             else:
                 result = mc.generate_lut(profile, dpi=1600.0)
                 self._check_lut_part(entry["slug"], bound, result)
@@ -329,6 +360,40 @@ class LutGenerationTests(unittest.TestCase):
                 x_raw, y_raw = mc.parse_lut_text(static_path.read_text(encoding="utf-8"))
                 self.assertEqual(x_raw, [p["x_raw"] for p in result.points], entry["slug"])
                 self.assertEqual(y_raw, [p["y_raw"] for p in result.points], entry["slug"])
+
+    def test_developers_curve_stage_parameters(self) -> None:
+        p12, _ = mc.load_profile("12")
+        r12 = mc.generate_hv_lut(p12, dpi=1600.0)
+        self.assertEqual(r12.metric, "euclidean")
+        self.assertAlmostEqual(r12.bias_mode, 1.0)
+        self.assertEqual(len(r12.bias_table), 128)
+        self.assertAlmostEqual(r12.bias_table[16], 0.032622755, places=7)
+        self.assertAlmostEqual(r12.in_smooth, -0.03465735902799726, places=14)
+        self.assertAlmostEqual(r12.out_smooth, -0.34657359027997264, places=14)
+        self.assertAlmostEqual(r12.smooth_hand, -0.09495166856985553, places=14)
+        self.assertAlmostEqual(r12.hand_axl_scale, -1.0)
+        self.assertAlmostEqual(r12.hand_axl_cap, 3.5)
+        self.assertEqual(r12.hand_axl_mode, 0)
+        self.assertEqual(r12.hand_axl_target, 1)
+        self.assertEqual(r12.dimension_target, 2)
+        self.assertEqual(len(r12.dimension_table), 360)
+        self.assertAlmostEqual(r12.dimension_table[0], 1.0, places=12)
+        self.assertAlmostEqual(r12.dimension_table[45], 0.9, places=12)
+        self.assertAlmostEqual(r12.dimension_table[32], 0.92723536, places=8)
+
+        p13, _ = mc.load_profile("13")
+        r13 = mc.generate_hv_lut(p13, dpi=1600.0)
+        self.assertAlmostEqual(r13.in_smooth, -0.046209812037329684, places=14)
+        self.assertEqual(r13.out_smooth, 0.0)
+        self.assertEqual(r13.hand_axl_target, 0)
+        self.assertEqual(r13.dimension_target, 0)
+        self.assertEqual(len(r13.bias_table), 128)
+
+        p14, _ = mc.load_profile("14")
+        r14 = mc.generate_hv_lut(p14, dpi=1600.0)
+        self.assertAlmostEqual(r14.in_smooth, -0.03465735902799726, places=14)
+        self.assertEqual(r14.out_smooth, 0.0)
+        self.assertEqual(r14.dimension_target, 0)
 
     def test_dpi_scaling_true_scale_and_false_scale(self) -> None:
         p1, _ = mc.load_profile("1")
@@ -485,6 +550,52 @@ class ApplyAndCliTests(unittest.TestCase):
                 path = resets / f"set_last_{name}_value.sh"
                 self.assertTrue(path.is_file(), path)
                 self.assertEqual(path.read_text(), content)
+
+    def test_apply_preset12_writes_feature_params_and_resets(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            sysfs = td_path / "sysfs"
+            resets = td_path / "resets"
+            sysfs.mkdir()
+            self.make_fake_sysfs(sysfs)
+            profile, _ = mc.load_profile("12")
+            result = mc.generate_hv_lut(profile, dpi=1600.0)
+            mc.apply_hv_lut_result(
+                profile,
+                result,
+                sysfs_dir=sysfs,
+                reset_dir=resets,
+                input_dpi_raw=6871947673600,
+            )
+            def raw(v: float) -> str:
+                return str(mc.parse_fpt_token(mc.format_decimal9(v)))
+            self.assertEqual((sysfs / "BIAS_MODE").read_text().strip(), raw(1.0))
+            self.assertEqual((sysfs / "IN_SMOOTH").read_text().strip(), raw(result.in_smooth))
+            self.assertEqual((sysfs / "OUT_SMOOTH").read_text().strip(), raw(result.out_smooth))
+            self.assertEqual((sysfs / "SMOOTH_HAND").read_text().strip(), raw(result.smooth_hand))
+            self.assertEqual((sysfs / "HAND_AXL_SCALE").read_text().strip(), raw(-1.0))
+            self.assertEqual((sysfs / "HAND_AXL_CAP").read_text().strip(), raw(3.5))
+            self.assertEqual((sysfs / "HAND_AXL_MODE").read_text().strip(), "0")
+            self.assertEqual((sysfs / "HAND_AXL_TARGET").read_text().strip(), "1")
+            self.assertEqual((sysfs / "DIMENSION_TARGET").read_text().strip(), "2")
+            bias_text = (sysfs / "BIAS_TABLE").read_text()
+            self.assertLess(len(bias_text), 4096)
+            self.assertEqual(
+                mc.parse_fpt_list(bias_text),
+                [mc.parse_fpt_token(mc.format_decimal9(v)) for v in result.bias_table],
+            )
+            dim_text = (sysfs / "DIMENSION_TABLE").read_text()
+            self.assertLess(len(dim_text), 4096)
+            self.assertEqual(
+                mc.parse_fpt_list(dim_text),
+                [mc.parse_fpt_token(mc.format_decimal9(v)) for v in result.dimension_table],
+            )
+            for name in (
+                "BIAS_MODE", "BIAS_TABLE", "IN_SMOOTH", "OUT_SMOOTH", "SMOOTH_HAND",
+                "HAND_AXL_SCALE", "HAND_AXL_CAP", "HAND_AXL_MODE", "HAND_AXL_TARGET",
+                "DIMENSION_TARGET", "DIMENSION_TABLE", "MODE",
+            ):
+                self.assertTrue((resets / f"set_last_{name}_value.sh").is_file(), name)
 
     def test_apply_dry_run_and_ratio_setting(self) -> None:
         with tempfile.TemporaryDirectory() as td:

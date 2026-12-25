@@ -193,7 +193,8 @@ FPT_PARAM(SYNC_GAIN_SPEED, 21474836480LL,
  * syntax as single parameters) into table slots. Reject garbage and more
  * than LUT_MAX_POINTS entries; an empty/whitespace string clears the table.
  */
-static int parse_fpt_list(const char *s, fpt *out, unsigned int *count_out) {
+static int parse_fpt_list_limit(const char *s, fpt *out, unsigned int max,
+                                unsigned int *count_out) {
   unsigned int count = 0;
 
   for (;;) {
@@ -215,7 +216,7 @@ static int parse_fpt_list(const char *s, fpt *out, unsigned int *count_out) {
     len = (size_t)(s - start);
     if (len == 0 || len >= sizeof(token))
       return -EINVAL;
-    if (count >= LUT_MAX_POINTS)
+    if (count >= max)
       return -EINVAL;
 
     memcpy(token, start, len);
@@ -238,35 +239,48 @@ static int parse_fpt_list(const char *s, fpt *out, unsigned int *count_out) {
   return 0;
 }
 
-static int set_lut_table(const char *val, fpt *table, unsigned int *count) {
-  fpt parsed[LUT_MAX_POINTS];
-  unsigned int n;
-  const int error = parse_fpt_list(val, parsed, &n);
-  unsigned int i;
+static fpt PARSE_TABLE_SCRATCH[DIMENSION_TABLE_MAX_POINTS];
 
-  if (error)
-    return error;
+static int set_fpt_table_limit(const char *val, fpt *table,
+                               unsigned int *count, unsigned int max) {
+  unsigned int n;
+  unsigned int i;
+  int error;
 
   mutex_lock(&maccel_param_lock);
+  error = parse_fpt_list_limit(val, PARSE_TABLE_SCRATCH, max, &n);
+  if (error) {
+    mutex_unlock(&maccel_param_lock);
+    return error;
+  }
   for (i = 0; i < n; i++)
-    table[i] = parsed[i];
+    table[i] = PARSE_TABLE_SCRATCH[i];
   WRITE_ONCE(*count, n);
   refresh_cached_args();
   mutex_unlock(&maccel_param_lock);
   return 0;
 }
 
-static int get_lut_table(char *buffer, const fpt *table, unsigned int count) {
+static int get_fpt_table_limit(char *buffer, const fpt *table,
+                               unsigned int count, unsigned int max) {
   int written = 0;
   unsigned int i;
 
-  if (count > LUT_MAX_POINTS)
-    count = LUT_MAX_POINTS;
+  if (count > max)
+    count = max;
   for (i = 0; i < count; i++)
     written += sysfs_emit_at(buffer, written, i ? ",%lld" : "%lld",
                              (long long)READ_ONCE(table[i]));
   written += sysfs_emit_at(buffer, written, "\n");
   return written;
+}
+
+static int set_lut_table(const char *val, fpt *table, unsigned int *count) {
+  return set_fpt_table_limit(val, table, count, LUT_MAX_POINTS);
+}
+
+static int get_lut_table(char *buffer, const fpt *table, unsigned int count) {
+  return get_fpt_table_limit(buffer, table, count, LUT_MAX_POINTS);
 }
 
 static int maccel_lut_x_set(const char *val, const struct kernel_param *kp) {
@@ -383,6 +397,164 @@ module_param_cb(SPEED_METRIC, &maccel_speed_metric_ops, &PARAM_SPEED_METRIC,
 MODULE_PARM_DESC(SPEED_METRIC,
                  "Mode 6 input speed metric: 0 = Independent, 1 = Euclidean, "
                  "2 = Max component.");
+
+/* Full Custom Curve profile stages used by Developer's Curve 2-4. */
+FPT_PARAM(BIAS_MODE, 0,
+          "Mode 6 bidirectional sensitivity bias strength (0 = off, 1 = full).");
+FPT_PARAM(IN_SMOOTH, 0,
+          "Mode 6 input velocity smoothing coefficient "
+          "(-ln(2)/time_ms; 0 = off).");
+FPT_PARAM(OUT_SMOOTH, 0,
+          "Mode 6 output smoothing coefficient "
+          "(-ln(2)/time_ms; 0 = off).");
+FPT_PARAM(SMOOTH_HAND, -407814311LL,
+          "Mode 6 hand-acceleration detector smoothing coefficient.");
+FPT_PARAM(HAND_AXL_SCALE, 0,
+          "Mode 6 hand-acceleration modulation scale (0 = off).");
+FPT_PARAM(HAND_AXL_CAP, 8589934592LL,
+          "Mode 6 hand-acceleration modulation limit (default 2.0).");
+
+static int maccel_bias_table_set(const char *val, const struct kernel_param *kp) {
+  (void)kp;
+  return set_fpt_table_limit(val, BIAS_TABLE, &BIAS_COUNT,
+                             BIAS_TABLE_MAX_POINTS);
+}
+
+static int maccel_bias_table_get(char *buffer, const struct kernel_param *kp) {
+  (void)kp;
+  return get_fpt_table_limit(buffer, BIAS_TABLE, READ_ONCE(BIAS_COUNT),
+                             BIAS_TABLE_MAX_POINTS);
+}
+
+static int maccel_dimension_table_set(const char *val,
+                                      const struct kernel_param *kp) {
+  (void)kp;
+  return set_fpt_table_limit(val, DIMENSION_TABLE, &DIMENSION_COUNT,
+                             DIMENSION_TABLE_MAX_POINTS);
+}
+
+static int maccel_dimension_table_get(char *buffer,
+                                      const struct kernel_param *kp) {
+  (void)kp;
+  return get_fpt_table_limit(buffer, DIMENSION_TABLE,
+                             READ_ONCE(DIMENSION_COUNT),
+                             DIMENSION_TABLE_MAX_POINTS);
+}
+
+static const struct kernel_param_ops maccel_bias_table_ops = {
+    .set = maccel_bias_table_set,
+    .get = maccel_bias_table_get,
+};
+static const struct kernel_param_ops maccel_dimension_table_ops = {
+    .set = maccel_dimension_table_set,
+    .get = maccel_dimension_table_get,
+};
+
+module_param_cb(BIAS_TABLE, &maccel_bias_table_ops, NULL, RW_USER_GROUP);
+MODULE_PARM_DESC(BIAS_TABLE,
+                 "Mode 6 bias table, 128 samples from 0 to 1 across 0-90 "
+                 "degrees; fixed-point values or decimals.");
+module_param_cb(DIMENSION_TABLE, &maccel_dimension_table_ops, NULL,
+                RW_USER_GROUP);
+MODULE_PARM_DESC(DIMENSION_TABLE,
+                 "Mode 6 dimension table, 360 samples (degrees 0-359); "
+                 "fixed-point values or decimals.");
+
+static int maccel_hand_axl_mode_set(const char *val,
+                                    const struct kernel_param *kp) {
+  unsigned int v;
+  const int error = kstrtouint(val, 0, &v);
+  if (error)
+    return error;
+  if (v > HAND_AXL_MODE_ACCELERATION)
+    return -EINVAL;
+  mutex_lock(&maccel_param_lock);
+  WRITE_ONCE(*(unsigned char *)kp->arg, (unsigned char)v);
+  refresh_cached_args();
+  mutex_unlock(&maccel_param_lock);
+  return 0;
+}
+
+static int maccel_hand_axl_mode_get(char *buffer,
+                                    const struct kernel_param *kp) {
+  return sysfs_emit(buffer, "%u\n",
+                    (unsigned int)READ_ONCE(*(unsigned char *)kp->arg));
+}
+
+static const struct kernel_param_ops maccel_hand_axl_mode_ops = {
+    .set = maccel_hand_axl_mode_set,
+    .get = maccel_hand_axl_mode_get,
+};
+static unsigned char PARAM_HAND_AXL_MODE = HAND_AXL_MODE_DECELERATION;
+module_param_cb(HAND_AXL_MODE, &maccel_hand_axl_mode_ops, &PARAM_HAND_AXL_MODE,
+                RW_USER_GROUP);
+MODULE_PARM_DESC(HAND_AXL_MODE,
+                 "Mode 6 hand-accel modulation trigger: 0 = deceleration, "
+                 "1 = acceleration.");
+
+static int maccel_hand_axl_target_set(const char *val,
+                                      const struct kernel_param *kp) {
+  unsigned int v;
+  const int error = kstrtouint(val, 0, &v);
+  if (error)
+    return error;
+  if (v > HAND_AXL_TARGET_SENSITIVITY)
+    return -EINVAL;
+  mutex_lock(&maccel_param_lock);
+  WRITE_ONCE(*(unsigned char *)kp->arg, (unsigned char)v);
+  refresh_cached_args();
+  mutex_unlock(&maccel_param_lock);
+  return 0;
+}
+
+static int maccel_hand_axl_target_get(char *buffer,
+                                      const struct kernel_param *kp) {
+  return sysfs_emit(buffer, "%u\n",
+                    (unsigned int)READ_ONCE(*(unsigned char *)kp->arg));
+}
+
+static const struct kernel_param_ops maccel_hand_axl_target_ops = {
+    .set = maccel_hand_axl_target_set,
+    .get = maccel_hand_axl_target_get,
+};
+static unsigned char PARAM_HAND_AXL_TARGET = HAND_AXL_TARGET_NONE;
+module_param_cb(HAND_AXL_TARGET, &maccel_hand_axl_target_ops,
+                &PARAM_HAND_AXL_TARGET, RW_USER_GROUP);
+MODULE_PARM_DESC(HAND_AXL_TARGET,
+                 "Mode 6 hand-accel target: 0 = off, 1 = velocity, "
+                 "2 = sensitivity.");
+
+static int maccel_dimension_target_set(const char *val,
+                                       const struct kernel_param *kp) {
+  unsigned int v;
+  const int error = kstrtouint(val, 0, &v);
+  if (error)
+    return error;
+  if (v > DIMENSION_TARGET_SENSITIVITY)
+    return -EINVAL;
+  mutex_lock(&maccel_param_lock);
+  WRITE_ONCE(*(unsigned char *)kp->arg, (unsigned char)v);
+  refresh_cached_args();
+  mutex_unlock(&maccel_param_lock);
+  return 0;
+}
+
+static int maccel_dimension_target_get(char *buffer,
+                                       const struct kernel_param *kp) {
+  return sysfs_emit(buffer, "%u\n",
+                    (unsigned int)READ_ONCE(*(unsigned char *)kp->arg));
+}
+
+static const struct kernel_param_ops maccel_dimension_target_ops = {
+    .set = maccel_dimension_target_set,
+    .get = maccel_dimension_target_get,
+};
+static unsigned char PARAM_DIMENSION_TARGET = DIMENSION_TARGET_NONE;
+module_param_cb(DIMENSION_TARGET, &maccel_dimension_target_ops,
+                &PARAM_DIMENSION_TARGET, RW_USER_GROUP);
+MODULE_PARM_DESC(DIMENSION_TARGET,
+                 "Mode 6 Dimension target: 0 = off, 1 = velocity, "
+                 "2 = sensitivity.");
 
 /* Flags */
 static int maccel_mode_set(const char *val, const struct kernel_param *kp) {

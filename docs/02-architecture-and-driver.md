@@ -15,7 +15,7 @@
 | `driver/accel/synchronous.h` | Legacy Synchronous curve |
 | `driver/accel/synchronous_gain.h` | Synchronous Gain curve (mode 4, integrated LUT) |
 | `driver/accel/lut.h` | Custom user LUT curve (mode 5; reusable prepared 128-point table with slopes) |
-| `driver/accel/hv_lut.h` | Mode 6 separate horizontal/vertical LUTs with `SPEED_METRIC` (Independent/Euclidean/Max) |
+| `driver/accel/hv_lut.h` | Mode 6 H/V LUTs, `SPEED_METRIC`, and recovered Custom Curve stages (bias, smoothing, hand acceleration, Dimension) |
 | `driver/accel/mode.h` | `enum accel_mode` (0 linear, 1 natural, 2 synchronous, 3 no_accel, 4 synchronous_gain, 5 lut, 6 hv_lut) |
 | `driver/fixedptc.h`, `math.h`, `speed.h` | Q32.32 fixed point, math helpers, speed computation |
 | `driver/tests/` | Userspace test suites (greatest framework), snapshots |
@@ -79,8 +79,13 @@ Consequences:
   `SPEED_METRIC`. Independent uses `|dx|/dt` and `|dy|/dt` per axis;
   Euclidean uses one magnitude speed for both; Max uses the larger axis.
   Lookup speed is floored at the native Custom Curve driver minimum `0.01`
-  counts/ms. This reproduces the recovered `ccmouaxl.sys` profile pipeline
-  for Preset 11 (separate curves + Independent metric, no bias/smoothing).
+  counts/ms. It also implements the recovered `ccmouaxl.sys` stages:
+  BiasTable geometric sensitivity blending, per-device input/output
+  smoothing filters, hand-acceleration velocity/sensitivity modulation, and
+  Dimension sensitivity table lookup (velocity/sensitivity targets). State
+  lives in `struct hv_lut_state` inside the per-device carry and resets when
+  the prepared config generation changes. This reproduces the Developer's
+  Curve 1–4 profile pipeline.
 
 ## Per-device runtime
 
@@ -122,6 +127,10 @@ invented speed from a huge delta); `dt == 0` is identity; `dt` clamped to
   decimals), reject malformed input and more than 128 values, preserve the
   old table on error, and publish through the same lock + seqlock refresh.
   `SPEED_METRIC` accepts `0` (Independent), `1` (Euclidean), or `2` (Max).
+  Mode-6 stage parameters: `BIAS_MODE`, `BIAS_TABLE` (128), `IN_SMOOTH`,
+  `OUT_SMOOTH`, `SMOOTH_HAND`, `HAND_AXL_SCALE`, `HAND_AXL_CAP`,
+  `HAND_AXL_MODE` (0 decel/1 accel), `HAND_AXL_TARGET` (0/1/2),
+  `DIMENSION_TARGET` (0/1/2), and `DIMENSION_TABLE` (360).
 
 ## Sanitization bounds (`sanitize_accel_args`, `accel.h`)
 
@@ -133,7 +142,7 @@ invented speed from a huge delta); `dt == 0` is identity; `dt` clamped to
 | Linear `accel` / `offset` | `[0, 128]` / `[0, 1000]`; `output_cap>0` clamped `[1, 64]` |
 | Natural | denormal decay/limit lifted off their edges; offset `[0, 1000]` |
 | Synchronous **and** Synchronous Gain (shared `sanitize_sync_curve`) | gamma `(→1 if ≤0)` then `[0.001, 8]`; smooth `[0, 1]`; motivity ≤1.01→1.01 then `[1.01, 16]`; sync-speed ≤0.01→0.01 then capped `[0.01, 16384]` |
-| Custom LUT / H-V LUT (`lut.h`, `hv_lut.h`) | X clamped `[0, 16384]` and sorted; Y clamped `[0.01, 64]`; rows within `0.0001` c/ms merged (later Y wins, preserving a safe segment slope); empty table = 1.0; mode-6 metric >2 sanitized to Euclidean; lookup speed floor `0.01` c/ms |
+| Custom LUT / H-V LUT (`lut.h`, `hv_lut.h`) | X clamped `[0, 16384]` and sorted; Y clamped `[0.01, 64]`; rows within `0.0001` c/ms merged (later Y wins, preserving a safe segment slope); empty table = 1.0; mode-6 metric >2 sanitized to Euclidean; lookup speed floor `0.01` c/ms; bias `[0,1]`, smoothing `[-16,0]`, Dimension table `[0,16]`, trigger/target ranges validated |
 | Final sensitivity | clamped `[0, 64]` per axis |
 | Input deltas / speed | ±4096 counts; speed bounded in `speed.h` |
 

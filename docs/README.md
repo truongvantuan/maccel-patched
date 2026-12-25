@@ -52,7 +52,7 @@ pointer is a real risk.
 **State as of 2026-12-24.**
 
 - All commits on `main` are pushed to `origin/main`.
-- Driver tests: **90/90 pass** (64-bit full suite; LUT/H-V, gain and
+- Driver tests: **94/94 pass** (64-bit full suite; LUT/H-V, gain and
   magnitude suites also green at `FIXEDPT_BITS=32`). Existing mode 0–3
   snapshot outputs unchanged by every integration/optimization.
 - New 2026-12-25 (community recommendations): **custom LUT mode 5**
@@ -74,15 +74,18 @@ pointer is a real risk.
   ≤128-point driver-safe LUT generation (static `presets/*.lut` for 0–8, 15,
   16), sysfs apply + reset-script persistence, SVG plotting, and tests.
   `presets/apply.sh` now delegates to the helper and regenerates DPI-dependent
-  presets (15/16, legacy `.ccurve`) for the live `INPUT_DPI`. Presets 9–14
-  and 17 need Hand Accel Modulation / separate H/V curves / bias /
-  smoothing not in the driver and are refused/documented; Preset 0 maps to
-  `no_accel`. Added **mode 6 H/V LUT** (`LUT_VX`/`LUT_VY`, `SPEED_METRIC`,
+  presets (15/16, legacy `.ccurve`) for the live `INPUT_DPI`. Developer's
+  Curve 1–4 (11–14) and Presets 10/17 are supported via mode 6 stages;
+  only Preset 9 (non-default hand-detector smoothing) is refused; Preset 0
+  maps to `no_accel`. Added **mode 6 H/V LUT** (`LUT_VX`/`LUT_VY`, `SPEED_METRIC`,
   `hv_lut` ordinal 6) from the recovered native `ccmouaxl.sys` profile
   pipeline: separate horizontal/vertical curves with Independent/Euclidean/
-  Max metric, exact Preset 11 support (`.hv`). Verified 30 helper tests,
-  90 driver tests, kernel build, and patched CLI build; live apply restored
-  the daily state.
+  Max metric, exact Preset 11 support (`.hv`), and added the recovered
+  Developer's Curve profile stages (bias/bias table, input/output smoothing,
+  hand-accel modulation, Dimension) for Presets 12–14. Verified 32 helper
+  tests, 94 driver tests, kernel/CLI warning-free builds, and fixed-point
+  equivalence within 1 count of a double simulation of native
+  `FUN_140001000` using exact DriverProfile tables.
 - Live mouse: daily **Linear** profile restored after the gain experiments
   (accel 0.15, offset 0, output-cap 3.9, sens-mult 0.62, 1600 DPI); gain
   parameters at defaults. Synchronous Gain (mode 4) remains available; the
@@ -148,7 +151,7 @@ pointer is a real risk.
 | Per-report cost (Linear, prepared) | ~260 ns (0.6.0) → 164 ns (prepared) → **55–57 ns** after 2026-12-24 sqrt/interval optimization (~78% less than 0.6.0) |
 | Per-report cost (Gain, prepared) | Prepared LUT **65–66 ns** after 2026-12-24 optimization (was 166 ns); high-speed extrapolation line precomputed; kernel path no longer copies prepared union |
 | Per-report cost (Custom LUT, prepared) | **55.8 ns** (mode 5, 2026-12-25): bounded binary search + one multiply; precomputed slopes under prepared seqlock |
-| H/V LUT (mode 6) | Separate horizontal/vertical prepared tables, Independent/Euclidean/Max metric, Preset 11 exact curve mapping; 90 driver tests pass |
+| H/V LUT (mode 6) + stages | Separate H/V prepared tables, Independent/Euclidean/Max metric, bias/smoothing/hand/Dimension stages, Developer's Curve 1–4 exact mapping; 94 driver tests pass; native double simulation matched within 1 count |
 | Panic risk | Saturating division + dt guards; 200k-report stress bounded, no oops |
 | New mode (Synchronous Gain) | Integrated, live-verified (probe avg matched prediction), extreme-value tested, optimized on 2026-12-22/24 |
 | Mouse feel | Daily profile is Linear (sens-mult 0.62 at 1600 DPI); Synchronous Gain mode 4 integrated as an alternative with flat-1:1 and Windows-EPP fits documented |

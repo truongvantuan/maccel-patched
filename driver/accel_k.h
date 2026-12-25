@@ -58,8 +58,7 @@ static inline void maccel_runtime_reset_frame(struct maccel_runtime *rt) {
 }
 
 static inline void maccel_runtime_init(struct maccel_runtime *rt) {
-  rt->carry.x = 0;
-  rt->carry.y = 0;
+  rt->carry = (struct accel_carry){0};
   rt->last_report_ns = 0;
   rt->primed = false;
   maccel_runtime_reset_frame(rt);
@@ -71,8 +70,7 @@ static inline void maccel_runtime_init(struct maccel_runtime *rt) {
  * movement. Start over instead of applying a bogus speed to the next frame.
  */
 static inline void maccel_runtime_reset(struct maccel_runtime *rt) {
-  rt->carry.x = 0;
-  rt->carry.y = 0;
+  rt->carry = (struct accel_carry){0};
   rt->primed = false;
   maccel_runtime_reset_frame(rt);
 }
@@ -120,6 +118,15 @@ static struct accel_args parse_accel_args(void) {
   }
   case hv_lut: {
     accel.args.hv_lut.metric = (enum speed_metric)PARAM_SPEED_METRIC;
+    accel.args.hv_lut.bias_mode = maccel_BIAS_MODE;
+    accel.args.hv_lut.in_smooth = maccel_IN_SMOOTH;
+    accel.args.hv_lut.out_smooth = maccel_OUT_SMOOTH;
+    accel.args.hv_lut.smooth_hand = maccel_SMOOTH_HAND;
+    accel.args.hv_lut.hand_axl_scale = maccel_HAND_AXL_SCALE;
+    accel.args.hv_lut.hand_axl_cap = maccel_HAND_AXL_CAP;
+    accel.args.hv_lut.hand_axl_mode = PARAM_HAND_AXL_MODE;
+    accel.args.hv_lut.hand_axl_target = PARAM_HAND_AXL_TARGET;
+    accel.args.hv_lut.dimension_target = PARAM_DIMENSION_TARGET;
     break;
   }
   case lut:

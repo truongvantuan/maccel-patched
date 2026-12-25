@@ -6,6 +6,15 @@ static void hv_reset(void) {
   LUT_COUNT_Y = 0;
   LUT_VX_COUNT = 0;
   LUT_VY_COUNT = 0;
+  BIAS_COUNT = 0;
+  DIMENSION_COUNT = 0;
+}
+
+static int hv_close(int actual, int expected, int tolerance) {
+  int diff = actual - expected;
+  if (diff < 0)
+    diff = -diff;
+  return diff <= tolerance;
 }
 
 static void hv_set(const fpt *hx, const fpt *hy, unsigned int hn,
@@ -286,6 +295,140 @@ TEST mode5_still_uses_single_euclidean_table_and_ignores_hv_tables(void) {
   PASS();
 }
 
+
+TEST hv_bias_blends_axis_sensitivities_by_direction(void) {
+  struct accel_args args;
+  struct prepared_accel_args prepared;
+  struct accel_carry carry = {0};
+  int x, y;
+
+  hv_reset();
+  hv_set(HX, HY, 1, VX, VY, 1);
+  LUT_TABLE_X[0] = 0;
+  LUT_TABLE_Y[0] = fpt_rconst(0.5);
+  LUT_VX_TABLE[0] = 0;
+  LUT_VY_TABLE[0] = fpt_rconst(2.0);
+  hv_args(&args, SPEED_METRIC_EUCLIDEAN, FIXEDPT_ONE, fpt_fromint(1000),
+          FIXEDPT_ONE);
+  args.args.hv_lut.bias_mode = FIXEDPT_ONE;
+  prepared = prepare_accel_args(args);
+
+  x = 100;
+  y = 100;
+  f_accelerate_prepared(&x, &y, fpt_fromint(10), &prepared, &carry);
+  /* 45 deg: linear bias weight 0.5; geometric blend sqrt(0.5*2)=1. */
+  ASSERT(hv_close(x, 100, 1));
+  ASSERT(hv_close(y, 100, 1));
+
+  x = 50;
+  y = 200;
+  f_accelerate_prepared(&x, &y, fpt_fromint(10), &prepared, &carry);
+  ASSERT(hv_close(x, 80, 1));
+  ASSERT(hv_close(y, 322, 1));
+  PASS();
+}
+
+TEST hv_dimension_scales_sensitivity_by_direction(void) {
+  struct accel_args args;
+  struct prepared_accel_args prepared;
+  struct accel_carry carry = {0};
+  int x, y;
+  unsigned int i;
+
+  hv_reset();
+  hv_set(HX, HY, 1, VX, VY, 1);
+  LUT_TABLE_X[0] = LUT_VX_TABLE[0] = 0;
+  LUT_TABLE_Y[0] = LUT_VY_TABLE[0] = FIXEDPT_ONE;
+  DIMENSION_COUNT = DIMENSION_TABLE_MAX_POINTS;
+  for (i = 0; i < DIMENSION_TABLE_MAX_POINTS; i++)
+    DIMENSION_TABLE[i] = (i == 0 || i == 90 || i == 180 || i == 270)
+                             ? FIXEDPT_ONE
+                             : fpt_rconst(0.9);
+  hv_args(&args, SPEED_METRIC_EUCLIDEAN, FIXEDPT_ONE, fpt_fromint(1000),
+          FIXEDPT_ONE);
+  args.args.hv_lut.dimension_target = DIMENSION_TARGET_SENSITIVITY;
+  prepared = prepare_accel_args(args);
+
+  x = 100;
+  y = 100;
+  f_accelerate_prepared(&x, &y, fpt_fromint(10), &prepared, &carry);
+  ASSERT(hv_close(x, 90, 1));
+  ASSERT(hv_close(y, 90, 1));
+
+  x = 0;
+  y = 100;
+  f_accelerate_prepared(&x, &y, fpt_fromint(10), &prepared, &carry);
+  ASSERT_EQ(0, x);
+  ASSERT(hv_close(y, 100, 1));
+  PASS();
+}
+
+TEST hv_input_output_smoothing_and_hand_modulation(void) {
+  static const int seq[][2] = {{200, 100}, {20, 10},  {100, 50},
+                               {400, 200}, {50, 25},  {300, 150},
+                               {20, 10},   {0, 0}};
+  static const int expected_x[] = {159, 16, 80, 320, 40, 240, 16, 0};
+  static const int expected_y[] = {119, 12, 60, 240, 30, 180, 12, 0};
+  struct accel_args args;
+  struct prepared_accel_args prepared;
+  struct accel_carry carry = {0};
+  unsigned int i;
+
+  hv_reset();
+  hv_set(HX, HY, 1, VX, VY, 1);
+  LUT_TABLE_X[0] = LUT_VX_TABLE[0] = 0;
+  LUT_TABLE_Y[0] = fpt_rconst(0.8);
+  LUT_VY_TABLE[0] = fpt_rconst(1.2);
+  hv_args(&args, SPEED_METRIC_EUCLIDEAN, FIXEDPT_ONE, fpt_fromint(1000),
+          FIXEDPT_ONE);
+  args.args.hv_lut.in_smooth = fpt_rconst(-0.03465735902799726);
+  args.args.hv_lut.out_smooth = fpt_rconst(-0.34657359027997264);
+  args.args.hv_lut.smooth_hand = fpt_rconst(-0.09495166856985553);
+  args.args.hv_lut.hand_axl_scale = -FIXEDPT_ONE;
+  args.args.hv_lut.hand_axl_cap = fpt_rconst(3.5);
+  args.args.hv_lut.hand_axl_mode = HAND_AXL_MODE_DECELERATION;
+  args.args.hv_lut.hand_axl_target = HAND_AXL_TARGET_VELOCITY;
+  prepared = prepare_accel_args(args);
+
+  for (i = 0; i < sizeof(seq) / sizeof(seq[0]); i++) {
+    int x = seq[i][0];
+    int y = seq[i][1];
+    f_accelerate_prepared(&x, &y, fpt_fromint(20), &prepared, &carry);
+    ASSERT(hv_close(x, expected_x[i], 1));
+    ASSERT(hv_close(y, expected_y[i], 1));
+  }
+  PASS();
+}
+
+TEST hv_profile_stage_args_are_sanitized_and_prepared(void) {
+  struct accel_args args;
+  struct prepared_accel_args prepared;
+
+  hv_reset();
+  hv_args(&args, SPEED_METRIC_EUCLIDEAN, FIXEDPT_ONE, fpt_fromint(1000),
+          FIXEDPT_ONE);
+  args.args.hv_lut.bias_mode = fpt_rconst(3.0);
+  args.args.hv_lut.in_smooth = fpt_rconst(1.0);
+  args.args.hv_lut.hand_axl_mode = 99;
+  args.args.hv_lut.hand_axl_target = 99;
+  args.args.hv_lut.dimension_target = 99;
+  args.args.hv_lut.hand_axl_cap = fpt_rconst(100.0);
+  prepared = prepare_accel_args(args);
+  ASSERT(prepared.args.hv_lut.bias_mode == FIXEDPT_ONE);
+  ASSERT(prepared.args.hv_lut.in_smooth == 0);
+  ASSERT_EQ(HAND_AXL_MODE_DECELERATION,
+            prepared.args.hv_lut.hand_axl_mode);
+  ASSERT_EQ(HAND_AXL_TARGET_NONE, prepared.args.hv_lut.hand_axl_target);
+  ASSERT_EQ(DIMENSION_TARGET_NONE, prepared.args.hv_lut.dimension_target);
+  ASSERT(prepared.args.hv_lut.hand_axl_cap == fpt_rconst(16.0));
+  /* Default tables are prepared when raw tables are empty. */
+  ASSERT(prepared.args.hv_lut.bias_table[0] == 0);
+  ASSERT(prepared.args.hv_lut.bias_table[127] == FIXEDPT_ONE);
+  ASSERT(prepared.args.hv_lut.dimension_table[0] == FIXEDPT_ONE);
+  ASSERT(prepared.args.hv_lut.dimension_table[359] == FIXEDPT_ONE);
+  PASS();
+}
+
 SUITE(hv_lut_tests) {
   RUN_TEST(mode_ordinals_include_hv_lut_at_six);
   RUN_TEST(hv_empty_tables_are_identity);
@@ -301,6 +444,10 @@ SUITE(hv_lut_tests) {
   RUN_TEST(hv_table_holds_last_sensitivity_beyond_last_point);
   RUN_TEST(hv_invalid_metric_falls_back_to_euclidean);
   RUN_TEST(mode5_still_uses_single_euclidean_table_and_ignores_hv_tables);
+  RUN_TEST(hv_bias_blends_axis_sensitivities_by_direction);
+  RUN_TEST(hv_dimension_scales_sensitivity_by_direction);
+  RUN_TEST(hv_input_output_smoothing_and_hand_modulation);
+  RUN_TEST(hv_profile_stage_args_are_sanitized_and_prepared);
 }
 
 GREATEST_MAIN_DEFS();

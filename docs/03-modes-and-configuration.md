@@ -243,11 +243,28 @@ and adds the vertical table in `LUT_VX`/`LUT_VY`, plus `SPEED_METRIC`:
 
 Curves use the same ≤128-point table format, clamping/sorting/merging, and
 prepared seqlock design as mode 5. Lookup speed is floored at the native
-Custom Curve driver minimum `0.01` counts/ms. Empty tables are identity.
+Custom Curve driver minimum `0.01` counts/ms and report `dt` is clamped to
+the native `[0.1, 100]` ms range for mode 6. Empty tables are identity.
 This is the mapping for official Preset 11 (Developer's Curve 1:
-`InputSpeedMetric=Independent`, separate X/Y curves). Directional bias,
-smoothing, hand-acceleration modulation, Dimension, and rotation/snap
-remain outside modes 5/6 and are refused by the helper.
+`InputSpeedMetric=Independent`, separate X/Y curves).
+
+Mode 6 also implements the recovered stage pipeline needed by Developer's
+Curve 2–4:
+
+| Parameter(s) | Meaning |
+| --- | --- |
+| `BIAS_MODE`, `BIAS_TABLE` | Geometric blend of H/V sensitivities by movement angle (128 samples over 0–90°) |
+| `IN_SMOOTH`, `OUT_SMOOTH` | `-ln(2)/time_ms` coefficients; per-device two-state input/output filters |
+| `SMOOTH_HAND`, `HAND_AXL_SCALE`, `HAND_AXL_CAP` | Hand-acceleration detector/modulation; `HAND_AXL_MODE` 0 = deceleration trigger, 1 = acceleration trigger |
+| `HAND_AXL_TARGET` | 0 = off, 1 = velocity modulation, 2 = sensitivity modulation |
+| `DIMENSION_TARGET`, `DIMENSION_TABLE` | 0 = off, 1 = velocity scaling, 2 = sensitivity scaling; 360° table |
+
+All stage filters are per-device runtime state (reset on config generation
+change or dropped frames) and prepared under the same seqlock as the LUTs.
+Rotation/snap/inversion remain outside mode 6 and are refused by the
+helper. Preset 9 is refused because its hand-detector smoothing differs
+from the recovered default; Presets 10–17 (including all four Developer's
+Curve presets 11–14) are supported through helper apply.
 
 ```bash
 maccel set lut-x "<horizontal speeds>"   # same format as mode 5
@@ -279,7 +296,18 @@ echo 0 > $P/MODE
 `presets/maccel_curve.py apply 11` / `presets/apply.sh
 11-developers-curve-1` generates both 128-point tables, selects
 `SPEED_METRIC=0`, sets exact Custom Curve scaling (`sens-mult =
-input-dpi/1000`, `yx-ratio=1.0`), and writes all reset scripts.
+input-dpi/1000`, `yx-ratio=1.0`), and writes all reset scripts. Apply
+Presets 12–14 with the same helper:
+
+```bash
+presets/apply.sh 12-developers-curve-2   # bias + smoothing + hand + Dimension
+presets/apply.sh 13-developers-curve-3   # bias + input smoothing
+presets/apply.sh 14-developers-curve-4   # bias + input smoothing
+```
+
+The helper writes the stage parameters and reset scripts automatically;
+they can also be inspected/written directly under
+`/sys/module/maccel/parameters/`.
 
 ### Importing a Custom Curve (mouseacceleration.com) profile
 
@@ -291,9 +319,11 @@ output normalization uses **Sensitivity**. Those map directly to this LUT
 mode with Euclidean speed (`input_speed`), flat ends, and a direct Y
 multiplier. Mode 5 supports the single Euclidean curve; mode 6 adds
 separate H/V curves and the Independent/Euclidean/Max input metric.
-Custom Curve features not reproduced by modes 5/6: velocity/output
-smoothing, directional bias, Dimension, angle snapping, rotation/inversion,
-hand-accel modulation, and rules/profile hotkeys.
+Mode 6 also reproduces the recovered profile stages for the Developer's
+Curve presets (bias, smoothing, hand-accel modulation, Dimension
+sensitivity). Features still not reproduced: angle snapping,
+rotation/inversion, rules/profile hotkeys, and the non-default
+hand-detector smoothing of Preset 9.
 
 The exact official `.cc4` preset definitions and a standalone core helper
 are bundled in this repo:
@@ -335,13 +365,13 @@ Alignment with maccel's 1000-DPI normalization:
 - The helper sets `yx-ratio` to the profile's required ratio (`1.0` for
   official presets; legacy/scaled vertical curves use their scalar factor).
 
-Exact official presets 0–8, 11, 15 and 16 are provided as generated static
-tables under `presets/` and apply through `presets/apply.sh` (preset 11 uses
-mode 6, `.hv`); presets 9, 10, 12–14 and 17 need hand acceleration
-modulation, bias, smoothing, or Dimension and are explained in
-[11-custom-curve-presets.md](11-custom-curve-presets.md). The static files
-for presets 15/16 assume DPI=1600; `apply.sh` always regenerates them for
-the live DPI.
+Exact official presets 0–8, 10–17 (except 9) are provided as generated
+static tables under `presets/` and apply through `presets/apply.sh`
+(presets 10–14 and 17 use mode 6 `.hv` files); Preset 9 is refused because
+its hand-detector smoothing constant differs from the recovered default.
+See [11-custom-curve-presets.md](11-custom-curve-presets.md). The static
+files for presets 15/16 assume DPI=1600; `apply.sh` always regenerates them
+for the live DPI.
 
 ## Common parameters
 

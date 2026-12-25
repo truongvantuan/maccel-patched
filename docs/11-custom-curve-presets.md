@@ -6,11 +6,13 @@ and legacy `.ccurve` profiles, evaluates their curves exactly as Custom
 Curve does, and generates mode-5 single-table LUTs or mode-6 separate
 horizontal/vertical LUTs for maccel.
 
-The helper ports the curve, separate H/V tables, and the input speed metric
-(`Independent` / `Euclidean`, plus `Max` in the driver). It does not port
-non-core desktop features (hand-acceleration modulation, directional bias,
-smoothing, Dimension, angle snapping, rotation/inversion, or rules).
-Profiles that need those features are parsed and shown, but refused for LUT
+The helper ports the curve, separate H/V tables, the input speed metric
+(`Independent` / `Euclidean`, plus `Max` in the driver), and the recovered
+Custom Curve profile stages used by the Developer's Curve presets:
+directional bias (`BiasCurve`), input/output smoothing, hand-acceleration
+velocity/sensitivity modulation, and the Preset 12 Dimension sensitivity
+table. Rotation/angle-snap/inversion and rules remain unported; profiles
+that need those features are parsed and shown, but refused for LUT
 generation by default.
 
 ## Official preset provenance
@@ -109,11 +111,26 @@ the driver clamps report `dt` to `[0.1, 100]` ms, normalizes movement by
 evaluates the 512-sample `TableX`/`TableY` curves (linear interpolation,
 slope extrapolation past index 511, result clamped to `[1e-9, 100]`), and
 multiplies the signed normalized movement by each curve and the output
-sensitivity factor. Mode 6 preserves the exact curve/motion semantics used
-by Preset 11 (`Independent`, `BiasMode=0`, no smoothing/hand-accel/
-Dimension, normal axis signs). Directional bias, smoothing, hand-accel
-modulation, Dimension, and the Developer's Curve 2–4 profiles remain
-unsupported and are refused by the helper.
+sensitivity factor. Mode 6 preserves the exact curve/motion semantics for Developer's Curve
+1–4. In addition to H/V tables and `SPEED_METRIC`, mode 6 carries the
+recovered driver stages:
+
+- `BIAS_MODE` (0–1) + `BIAS_TABLE` (128 samples across 0–90°): geometric
+  blend of the H/V sensitivities by movement angle (from `BiasCurve`).
+- `IN_SMOOTH` / `OUT_SMOOTH` (coefficients `-ln(2)/time_ms`), with
+  per-device two-state filters matching the native driver recurrence.
+- `SMOOTH_HAND`, `HAND_AXL_SCALE`, `HAND_AXL_CAP`, `HAND_AXL_MODE`
+  (0 deceleration / 1 acceleration), `HAND_AXL_TARGET` (0 off / 1 velocity
+  / 2 sensitivity).
+- `DIMENSION_TARGET` (0 off / 1 velocity / 2 sensitivity) +
+  `DIMENSION_TABLE` (360 degrees). The Preset 12 Dimension table is
+  reproduced from the recovered `DriverProfile` data.
+
+With all stage parameters at their defaults these reduce exactly to the
+original mode-6 H/V path (Preset 11). The helper refuses only Preset 9
+(`HandAccelScale=-2` uses a different hand-detector smoothing value that
+was not recovered as a formula), while Developer's Curve 1–4 (11–14) and
+Presets 10/17 are supported.
 
 Mode 5 and mode 6 both allow at most 128 rows per table; the driver clamps
 X to `[0, 16384]`, Y to `[0.01, 64]`, sorts rows, and merges rows whose X
@@ -158,10 +175,18 @@ Worst-case driver-LUT error against the exact Custom Curve target on
 | 6 Uncapped Linear | `06-uncapped-linear.lut` | 2 | `1.774e-07` |
 | 7 Precision | `07-precision.lut` | 128 | `3.553e-05` |
 | 8 Jump | `08-jump.lut` | 128 | `4.275e-04` |
+| 10 Modulated Jump H/V | `10-modulated-jump.hv` | 128 | `3.916e-04` |
 | 11 Developer's Curve 1 (H) | `11-developers-curve-1.hv` | 128 | `1.745e-05` |
 | 11 Developer's Curve 1 (V) | `11-developers-curve-1.hv` | 128 | `1.620e-05` |
+| 12 Developer's Curve 2 (H) | `12-developers-curve-2.hv` | 128 | `3.062e-05` |
+| 12 Developer's Curve 2 (V) | `12-developers-curve-2.hv` | 128 | `1.417e-05` |
+| 13 Developer's Curve 3 (H) | `13-developers-curve-3.hv` | 128 | `1.338e-05` |
+| 13 Developer's Curve 3 (V) | `13-developers-curve-3.hv` | 1 | `0` |
+| 14 Developer's Curve 4 (H) | `14-developers-curve-4.hv` | 128 | `3.062e-05` |
+| 14 Developer's Curve 4 (V) | `14-developers-curve-4.hv` | 128 | `1.620e-05` |
 | 15 Windows EPP | `15-windows-epp.lut` | 128 | `2.205e-04` |
 | 16 Power Curve | `16-power-curve.lut` | 128 | `2.774e-05` |
+| 17 Hand Accel Sensitivity | `17-hand-accel-sensitivity-modulation.hv` | 1 | `4.7e-11` |
 
 Presets 8 and 15 are the largest errors because of the very steep Jump
 transition (min-width driver segment constraint) and the many Edge corners
@@ -186,7 +211,8 @@ the sysfs parameters, and writes the matching reset scripts in
 `/var/opt/maccel/resets/`.
 
 Mode 5 writes `LUT_X`, `LUT_Y`, `MODE=5`, `SENS_MULT`, and `YX_RATIO`.
-Mode 6 additionally writes `LUT_VX`, `LUT_VY`, and `SPEED_METRIC` and sets
+Mode 6 additionally writes `LUT_VX`, `LUT_VY`, `SPEED_METRIC`, the stage
+parameters (`BIAS_*`, `*_SMOOTH`, `HAND_AXL_*`, `DIMENSION_*`), and sets
 `MODE=6`. The reset scripts are:
 
 - `set_last_LUT_X_value.sh` / `set_last_LUT_Y_value.sh` (raw comma-separated
@@ -195,6 +221,11 @@ Mode 6 additionally writes `LUT_VX`, `LUT_VY`, and `SPEED_METRIC` and sets
   mode 6 only)
 - `set_last_SPEED_METRIC_value.sh` (`0` Independent or `1` Euclidean,
   mode 6 only)
+- `set_last_BIAS_MODE_value.sh`, `set_last_BIAS_TABLE_value.sh`,
+  `set_last_IN_SMOOTH_value.sh`, `set_last_OUT_SMOOTH_value.sh`,
+  `set_last_SMOOTH_HAND_value.sh`, `set_last_HAND_AXL_*_value.sh`,
+  `set_last_DIMENSION_*_value.sh` (mode 6 stage parameters; tables cleared
+  to newline when disabled)
 - `set_last_MODE_value.sh` (`5` or `6`)
 - `set_last_SENS_MULT_value.sh` (raw fixed-point `input-dpi/1000` or override)
 - `set_last_YX_RATIO_value.sh` (profile ratio; `1.0` for mode 6).
@@ -210,9 +241,14 @@ Mode 6 additionally writes `LUT_VX`, `LUT_VY`, and `SPEED_METRIC` and sets
 | 6 | `06-uncapped-linear` / `06-uncapped-linear.lut` | 0→30 in/s, 0.5→0.75 | RightSlope Linear continues; LUT clamps at Y=64 |
 | 7 | `07-precision` / `07-precision.lut` | 0→60 in/s, 0→1.0 | duplicate X=0 points; low Y clamps to LUT min 0.01 |
 | 8 | `08-jump` / `08-jump.lut` | 0→40 in/s, 1.0→1.333 | steep jump near X=40 |
+| 10 | `10-modulated-jump` / `10-modulated-jump.hv` | H/V same, hand acceleration (scale 1, cap 4, acceleration trigger) | mode 6 H/V stages |
 | 11 | `11-developers-curve-1` / `11-developers-curve-1.hv` | H 0→30 in/s, 0.333→1.0; V 0.4995→1.0; Independent metric | mode 6 dual H/V LUT (`SPEED_METRIC=0`); `.hv` stores X/Y/VX/VY/METRIC |
+| 12 | `12-developers-curve-2` / `12-developers-curve-2.hv` | H/V separate; bias curve, input 20 ms/output 2 ms smoothing, hand accel -1/3.5, Dimension sensitivity 0.9–1.0 | full mode-6 Developer's Curve pipeline; `SPEED_METRIC=1` |
+| 13 | `13-developers-curve-3` / `13-developers-curve-3.hv` | H separate/V constant; bias 100% linear, input 15 ms smoothing | full mode-6 Developer's Curve pipeline |
+| 14 | `14-developers-curve-4` / `14-developers-curve-4.hv` | H/V separate; bias 100% linear, input 20 ms smoothing | full mode-6 Developer's Curve pipeline |
 | 15 | `15-windows-epp` / `15-windows-epp.lut` | curve X 1.505→500 counts/ms, Y 0.568→2.642; custom right slope `4.747e-5` | `UseMouseDpi:false`, `UseFixedTiming:true`; static file assumes DPI=1600 |
 | 16 | `16-power-curve` / `16-power-curve.lut` | curve X 0→500 counts/ms, Y 0→1.364; custom right slope `1.0193e-4` | `UseMouseDpi:false`, `UseFixedTiming:true`; static file assumes DPI=1600; guide FPS scaling |
+| 17 | `17-hand-accel-sensitivity-modulation` / `17-hand-accel-sensitivity-modulation.hv` | constant H/V curve; hand acceleration sensitivity target | mode 6 H/V stages |
 
 These `.lut` files are in the same `X=…` / `Y=…` line format used by the
 patched CLI (`maccel set lut-x/lut-y`). Mode-6 `.hv` files add `VX=…`,
@@ -226,13 +262,11 @@ features from the `.cc4`:
 
 | Preset | Why not supported exactly |
 | ---: | --- |
-| 9 Modulated Precision | `HandAccelScale=-2` hand-acceleration modulation, which the driver does not model. |
-| 10 Modulated Jump | `HandAccelScale=1` hand-acceleration modulation. |
-| 12 Developer's Curve 2 | Separate X/Y curves, bias 100, hand accel, input/output smoothing, Dimension shape/target (H/V-only mode 6 cannot model these). |
-| 13 Developer's Curve 3 | Separate X/Y curves, bias 100, input smoothing. |
-| 14 Developer's Curve 4 | Separate X/Y curves, bias 100, input smoothing. |
-| 17 Hand Accel Sensitivity Modulation | `HandAccelScale=1` hand-acceleration target/sensitivity modulation. |
+| 9 Modulated Precision | `HandAccelScale=-2` uses a different hand-detector smoothing value (`-0.06714096873072241` vs the recovered default `-0.09495166856985553`) that is not reproduced by the helper. |
 
+Presets 10 and 17 are supported through the same hand-acceleration stage,
+and Developer's Curve 1–4 (11–14) are all supported. Other non-core features
+(rotation, angle snapping, axis inversion, rules/hotkeys) remain refused.
 `--allow-unsupported` can still generate a static table from the X curve
 for inspection/experiments; the output is marked as partial/warning and is
 **not** equivalent to the official preset.
@@ -276,7 +310,7 @@ The conversion matches the observed Custom Curve 4 importer behavior:
   Euclidean uses mode 5 when proportional and mode 6 when the vertical shape
   differs;
 - other recognized legacy settings set rotation, bias, or fixed timing.
-  Nonzero rotation/bias are reported as unsupported; fixed timing is noted
+  Nonzero rotation is reported as unsupported; bias uses the default linear table; fixed timing is noted
   because maccel uses measured report timing (keep 1000 Hz assumptions);
 - legacy settings are informational and stored/shown by the helper; their
   raw lines are printed by `show`.
@@ -323,10 +357,11 @@ testing; `--no-reset-scripts` skips persistence if desired.
 
 ## Verification
 
-- `cd driver && make test` — 90 driver tests passing, including mode-6
+- `cd driver && make test` — 94 driver tests passing, including mode-6
   H/V tables (Independent/Euclidean/Max, DPI normalization, sign handling,
-  sorting/merging/clamping, metric sanitization) and mode-5 regression tests.
-- `python3 -m unittest discover -s presets/tests -v` — 30 helper tests,
+  sorting/merging/clamping, metric sanitization), bias/dimension/smoothing/
+  hand-acceleration stages, and mode-5 regression tests.
+- `python3 -m unittest discover -s presets/tests -v` — 32 helper tests,
   including:
   - all 18 official `.cc4` curves against full-precision application
     `GetY()` runtime reference samples (X and Y curves)
@@ -337,14 +372,15 @@ testing; `--no-reset-scripts` skips persistence if desired.
   - fixed-point formatting/parsing, driver sort/clamp/merge/slope/evaluation
     simulation
   - LUT size, driver spacing, static-file equality, max-error bounds, and
-    DPI scaling (including preset 11 H/V static file and mode-6 apply)
+    DPI scaling (including preset 11–14 H/V static files and mode-6 apply)
   - fake-sysfs apply + reset-script contents and CLI commands.
 - The Python driver simulation was also checked against a C harness compiled
   directly with `driver/accel.h`/`driver/accel/lut.h`; all evaluated raw
   fixed-point values matched exactly.
-- Preset 11 mode-6 output was compared with the exact native `DriverProfile`
-  tables and `FUN_140001000` pipeline; maximum table-fit error is
-  `1.75e-5` in sensitivity (well below the curves' amplitude).
+- Preset 11–14 mode-6 output was compared with the exact native
+  `DriverProfile` tables and `FUN_140001000` double pipeline using the same
+  input sequences; the fixed-point implementation matched within 1 count,
+  and table-fit errors are `<= 3.1e-5` for Developer's Curve presets.
 - Live verification on this machine (2026-12-25): `presets/apply.sh
   01-natural` and `presets/apply.sh 15-windows-epp` at live 1600 DPI wrote
   `MODE=5`, `SENS_MULT=6871947674` (1.6), `YX_RATIO=4294967296`, and the

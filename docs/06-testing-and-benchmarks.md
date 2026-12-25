@@ -6,7 +6,7 @@ test record.
 ## Userspace test suites (`make -C driver test`)
 
 Greatest-based suites over the same headers the kernel module compiles.
-**90 tests total, all passing** at the last full run (64-bit), with the LUT,
+**94 tests total, all passing** at the last full run (64-bit), with the LUT,
 H/V LUT, gain and magnitude suites also green at `-DFIXEDPT_BITS=32`:
 
 | Suite | Tests | Covers |
@@ -18,7 +18,7 @@ H/V LUT, gain and magnitude suites also green at `-DFIXEDPT_BITS=32`:
 | (guard suite) | 5 | Division guards |
 | `input_speed_snapshots` | 8 | Speed computation snapshots |
 | `lut_tests` | 10 | Mode ordinal 5; empty table identity; single point constant; exact points/midpoints/flat ends; unsorted rows sorted; duplicate & near-duplicate X merge (later Y wins); extreme clamp bounds (X 0–16384, Y 0.01–64); mismatched count = min and capped at 128; prepared pipeline with sens-mult/yx-ratio matches raw lookup |
-| `hv_lut_tests` | 14 | Mode ordinal 6; empty H/V identity; separate axis speeds (Independent); Euclidean magnitude for both curves; Max component; DPI/sens cancellation; yx-ratio; reference minimum speed `0.01`; sign preservation; metric sanitization; vertical/horizontal sort/merge/clamp/mismatched counts; flat hold beyond last point; mode-5 regression (ignores vertical table and stays Euclidean single-table) |
+| `hv_lut_tests` | 18 | Mode ordinal 6; empty H/V identity; separate axis speeds (Independent); Euclidean magnitude for both curves; Max component; DPI/sens cancellation; yx-ratio; reference minimum speed `0.01`; sign preservation; metric sanitization; vertical/horizontal sort/merge/clamp/mismatched counts; flat hold beyond last point; mode-5 regression; bias angle blending; Dimension direction scaling; input/output smoothing + hand modulation sequence; stage sanitization/default tables |
 | `magnitude_tests` | 5 | Single-axis exact magnitude (sign-symmetric), Pythagoras diagonals (3-4-5 etc.), sqrt edge cases and square-rounding bound, differential `maccel_sqrt` vs `fpt_sqrt` within 2 ulp over 3,000 pseudo-random values |
 | `stability` | 9 | Per-device isolation, zero/negative interval, DPI 0, cap < 1, negative accel, zero sens, huge input, bounded sensitivity |
 | `synchronous_gain_tests` | 9 | Ordinal preservation (0–3 unchanged, gain = 4), Raw Accel reference values, below-first-point clamp, prepared==LUT path, prepared high-speed extrapolation equality (0.125/512/1024/100000), gain≠legacy synchronous separation, invalid-param sanitization (incl. sync-speed upper clamp), extreme-param boundedness, edge speeds (0/negative/16384, high-speed extrapolation) |
@@ -71,16 +71,16 @@ Notes:
 
 ## Custom Curve helper tests (`presets/tests`)
 
-`python3 -m unittest discover -s presets/tests -v`: **30 tests pass**.
+`python3 -m unittest discover -s presets/tests -v`: **32 tests pass**.
 They cover the 18 exact official `.cc4` files (SHA-256 manifest and runtime
 `GetY` reference values for both X and Y curves), legacy `.ccurve` importer
 mapping/fixtures (last-point slope anchor, corner→Edge, slope clamp, ratio/
 `yx-ratio`, mode-5/mode-6 classification, Independent metric), fixed-point
 decimal/raw parsing, the exact driver sort/clamp/merge/slope/evaluation
 model, LUT size ≤128, driver minimum X spacing, static `.lut`/`.hv`
-consistency, DPI-dependent scaling (800/1600/3200), preset 11 mode-6
-independent H/V tables, fake-sysfs apply + reset-script format (modes 5 and
-6), CLI commands and SVG plotting. The Python fixed-point LUT model was
+consistency, DPI-dependent scaling (800/1600/3200), presets 11–14 mode-6
+H/V tables and recovered stage parameters, fake-sysfs apply + reset-script
+format (modes 5 and 6), CLI commands and SVG plotting. The Python fixed-point LUT model was
 separately compared against a C harness compiled with
 `driver/accel.h`/`driver/accel/lut.h`; all raw fixed-point evaluations
 matched exactly.

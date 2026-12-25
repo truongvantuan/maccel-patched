@@ -74,11 +74,13 @@ adds Synchronous Gain and Custom LUT/H-V LUT commands (`lut-x`/`lut-y`,
   legacy Synchronous. Modes 0-3 keep their ordinals and snapshot output; the
   stock 0.6.0 CLI/TUI cannot select mode 4, so configure it through sysfs
   (see below).
-- **H/V LUT mode 6** (`accel/hv_lut.h`, `LUT_VX`/`LUT_VY`, `SPEED_METRIC`):
-  separate horizontal/vertical ≤128-point tables with Independent,
-  Euclidean, or Max speed metric, matching the recovered Custom Curve 4
-  native driver profile pipeline for Preset 11 (separate X/Y curves +
-  Independent metric). Modes 0–5 are unchanged.
+- **H/V LUT mode 6 + Developer's Curve stages** (`accel/hv_lut.h`,
+  `LUT_VX`/`LUT_VY`, `SPEED_METRIC`, `BIAS_MODE`/`BIAS_TABLE`,
+  `IN_SMOOTH`/`OUT_SMOOTH`, `HAND_AXL_*`, `DIMENSION_*`): separate H/V
+  ≤128-point tables with Independent/Euclidean/Max metric plus recovered
+  bias, smoothing, hand-acceleration, and Dimension stages. This supports
+  official Developer's Curve 1–4 (Presets 11–14) exactly. Modes 0–5 are
+  unchanged.
 - **Device match** also requires `BTN_LEFT`, so only actual pointers attach.
 - **Reference counting**: `input_put_device()` on disconnect (upstream leaks the
   device reference).
@@ -133,12 +135,12 @@ No oops, no divide error, output bounded. Buttons and wheel pass through.
 
 ### Test suite
 
-`make test` in `driver/`: 90 tests, all passing — upstream snapshot/guard
+`make test` in `driver/`: 94 tests, all passing — upstream snapshot/guard
 tests plus `tests/stability.test.c` (per-device isolation, zero/negative
 interval, DPI 0, cap < 1, negative accel, zero sens, huge input, bounded
 sensitivity), `tests/synchronous_gain.test.c`, `tests/magnitude.test.c`,
 `tests/lut.test.c` (custom LUT mode 5), and `tests/hv_lut.test.c` (mode 6
-H/V curves and Independent/Euclidean/Max metrics).
+H/V curves, metrics, bias, Dimension, smoothing, and hand acceleration).
 
 ### Cost per report (userspace bench, same headers)
 
@@ -264,23 +266,27 @@ effective raw-input multiplier equals `LUT_Y` exactly. Profiles with
 `UseMouseDpi=false` (official presets 15/16 and legacy `.ccurve`) have
 `LUT_X = curve_x * 1000/live_dpi`; `apply.sh`/the helper regenerates them
 for the live DPI. Mode 5 serves single Euclidean tables; mode 6 serves
-separate H/V shapes and the Independent/Euclidean/Max metric (Preset 11 is
-supported and applies as `.hv`). Features still outside modes 5/6
-(smoothing, Dimension, angle snapping, directional bias, hand-accel
-modulation) are detected and listed; unsupported official presets 9, 10,
-12–14 and 17 are refused unless `--allow-unsupported` is passed. See
+separate H/V shapes, the Independent/Euclidean/Max metric, and the recovered
+Developer's Curve stages (bias, smoothing, hand accel, Dimension). Official
+presets 0–8, 10–17 (including Developer's Curve 11–14; except Preset 9) are
+supported; only Preset 9's non-default hand-detector smoothing is refused
+unless `--allow-unsupported` is passed. See
 `docs/11-custom-curve-presets.md` for all 18 exact official presets,
 provenance/SHA-256 manifest, curve model, legacy `.ccurve` semantics,
 generated LUT/H-V error table, and unsupported-feature details.
 
 ## H/V LUT (mode 6, alternative)
 
-Mode 6 mirrors Custom Curve 4's separate H/V curve profile: horizontal
+Mode 6 mirrors Custom Curve 4's full profile curve pipeline: horizontal
 curves stay in `LUT_X`/`LUT_Y`, vertical curves use `LUT_VX`/`LUT_VY`, and
 `SPEED_METRIC` selects `0` Independent (per-axis `|dx|/dt`, `|dy|/dt`),
-`1` Euclidean (magnitude speed for both), or `2` Max component. Curves use
-the same ≤128-point format and clamping/merge rules as mode 5; empty tables
-are identity; lookup floors speed at the native driver's `0.01` counts/ms.
+`1` Euclidean (magnitude speed for both), or `2` Max component. Optional
+stage parameters `BIAS_MODE`/`BIAS_TABLE`, `IN_SMOOTH`, `OUT_SMOOTH`,
+`SMOOTH_HAND`, `HAND_AXL_SCALE`/`CAP`/`MODE`/`TARGET`, and
+`DIMENSION_TARGET`/`DIMENSION_TABLE` reproduce the recovered Custom Curve
+stages used by Developer's Curve 2–4. Curves use the same ≤128-point format
+and clamping/merge rules as mode 5; empty tables are identity; lookup
+floors speed at the native driver's `0.01` counts/ms.
 
 ```bash
 maccel set lut-x "0.0,0.5,10.0"          # horizontal
@@ -289,8 +295,11 @@ maccel set lut-vx "0.0,0.5,10.0"         # vertical
 maccel set lut-vy "0.4995,0.8,1.0"
 maccel set speed-metric 0                # 0 Independent, 1 Euclidean, 2 Max
 maccel set mode hv-lut                   # MODE=6
-# or apply official Preset 11 exactly:
+# or apply official Developer's Curve presets exactly:
 presets/apply.sh 11-developers-curve-1
+presets/apply.sh 12-developers-curve-2   # bias + smoothing + hand + Dimension
+presets/apply.sh 13-developers-curve-3
+presets/apply.sh 14-developers-curve-4
 maccel set mode linear                   # back to daily Linear
 ```
 
@@ -342,9 +351,9 @@ On Fedora, see `fedora/README.md` for the uninstall block.
 | Path | Contents |
 | --- | --- |
 | `driver/` | patched kernel module sources (upstream `main` + local changes) |
-| `driver/tests/` | upstream test suite + `stability.test.c` + `synchronous_gain.test.c` + `magnitude.test.c` + `lut.test.c` + `hv_lut.test.c` (90 tests total) |
+| `driver/tests/` | upstream test suite + `stability.test.c` + `synchronous_gain.test.c` + `magnitude.test.c` + `lut.test.c` + `hv_lut.test.c` (94 tests total) |
 | `presets/` | `maccel_curve.py` standalone `.cc4`/`.ccurve` evaluator + LUT/H-V helper, exact official `.cc4` definitions under `presets/official/` with SHA-256 manifest, generated `*.lut`/`*.hv` tables, `apply.sh` wrapper |
-| `presets/tests/` | helper tests (30 tests) + runtime Custom Curve `GetY` reference values + legacy `.ccurve` fixtures |
+| `presets/tests/` | helper tests (32 tests) + runtime Custom Curve `GetY` reference values + legacy `.ccurve` fixtures |
 | `patches/00-local-changes.patch` | diff against upstream `main` |
 | `tests/uinput_isolation.c` | end-to-end two-mouse test (solo / interleaved / stress / buttons) |
 | `tests/bench.c` | per-report cost benchmark |

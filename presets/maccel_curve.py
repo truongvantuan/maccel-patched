@@ -71,6 +71,14 @@ MANIFEST_PATH = OFFICIAL_DIR / "manifest.json"
 # RDP stops chasing floating-point noise below this absolute Y error.
 LUT_ERROR_TOLERANCE = 1e-9
 
+BIAS_TABLE_MAX_POINTS = 128
+DIMENSION_TABLE_MAX_POINTS = 360
+HV_SMOOTH_HAND_NORMAL = -0.09495166856985553
+# Exact Preset 12 Dimension configuration and DriverProfile DimensionTable
+# recovered from CustomCurve 4.8.299 (see .research evidence; no formula guess).
+_DIM_PRESET12_POINTS = (1.0, 0.0, 0.6363961030678928, 0.6363961030678928, 6.123233995736766e-17, 1.0, -0.6363961030678927, 0.6363961030678928, -1.0, 1.2246467991473532e-16, -0.636396103067893, -0.6363961030678927, -1.8369701987210297e-16, -1.0, 0.6363961030678926, -0.636396103067893)
+_DIM_PRESET12_TABLE = tuple(float(x) for x in "1.0,0.9970709,0.99423635,0.9914876,0.9888167,0.9862163,0.9836798,0.98120093,0.97877413,0.9763942,0.97405636,0.9717563,0.9694899,0.96725345,0.9650436,0.9628572,0.96069133,0.95854336,0.9564109,0.9542917,0.9521837,0.9500851,0.9479941,0.9459093,0.94382924,0.9417527,0.9396785,0.9376057,0.9355334,0.93346083,0.9313873,0.92931235,0.92723536,0.9251561,0.9230742,0.92098945,0.91890186,0.9168112,0.9147177,0.9126213,0.9105224,0.90842104,0.9063177,0.9042128,0.9021067,0.9,0.9021067,0.9042128,0.9063177,0.90842104,0.9105224,0.9126213,0.9147177,0.9168112,0.91890186,0.92098945,0.9230742,0.9251561,0.92723536,0.92931235,0.9313873,0.93346083,0.9355334,0.9376057,0.9396785,0.9417527,0.94382924,0.9459093,0.9479941,0.9500851,0.9521837,0.9542917,0.9564109,0.95854336,0.96069133,0.9628572,0.9650436,0.96725345,0.9694899,0.9717563,0.97405636,0.9763942,0.97877413,0.98120093,0.9836798,0.9862163,0.9888167,0.9914876,0.99423635,0.9970709,1.0,0.9970709,0.99423635,0.9914876,0.9888167,0.9862163,0.9836798,0.98120093,0.97877413,0.9763942,0.97405636,0.9717563,0.9694899,0.96725345,0.9650436,0.9628572,0.96069133,0.95854336,0.9564109,0.9542917,0.9521837,0.9500851,0.9479941,0.9459093,0.94382924,0.9417527,0.9396785,0.9376057,0.9355334,0.93346083,0.9313873,0.92931235,0.92723536,0.9251561,0.9230742,0.92098945,0.91890186,0.9168112,0.9147177,0.9126213,0.9105224,0.90842104,0.9063177,0.9042128,0.9021067,0.9,0.9021067,0.9042128,0.9063177,0.90842104,0.9105224,0.9126213,0.9147177,0.9168112,0.91890186,0.92098945,0.9230742,0.9251561,0.92723536,0.92931235,0.9313873,0.93346083,0.9355334,0.9376057,0.9396785,0.9417527,0.94382924,0.9459093,0.9479941,0.9500851,0.9521837,0.9542917,0.9564109,0.95854336,0.96069133,0.9628572,0.9650436,0.96725345,0.9694899,0.9717563,0.97405636,0.9763942,0.97877413,0.98120093,0.9836798,0.9862163,0.9888167,0.9914876,0.99423635,0.9970709,1.0,0.9970709,0.99423635,0.9914876,0.9888167,0.9862163,0.9836798,0.98120093,0.97877413,0.9763942,0.97405636,0.9717563,0.9694899,0.96725345,0.9650436,0.9628572,0.96069133,0.95854336,0.9564109,0.9542917,0.9521837,0.9500851,0.9479941,0.9459093,0.94382924,0.9417527,0.9396785,0.9376057,0.9355334,0.93346083,0.9313873,0.92931235,0.92723536,0.9251561,0.9230742,0.92098945,0.91890186,0.9168112,0.9147177,0.9126213,0.9105224,0.90842104,0.9063177,0.9042128,0.9021067,0.9,0.9021067,0.9042128,0.9063177,0.90842104,0.9105224,0.9126213,0.9147177,0.9168112,0.91890186,0.92098945,0.9230742,0.9251561,0.92723536,0.92931235,0.9313873,0.93346083,0.9355334,0.9376057,0.9396785,0.9417527,0.94382924,0.9459093,0.9479941,0.9500851,0.9521837,0.9542917,0.9564109,0.95854336,0.96069133,0.9628572,0.9650436,0.96725345,0.9694899,0.9717563,0.97405636,0.9763942,0.97877413,0.98120093,0.9836798,0.9862163,0.9888167,0.9914876,0.99423635,0.9970709,1.0,0.9970709,0.99423635,0.9914876,0.9888167,0.9862163,0.9836798,0.98120093,0.97877413,0.9763942,0.97405636,0.9717563,0.9694899,0.96725345,0.9650436,0.9628572,0.96069133,0.95854336,0.9564109,0.9542917,0.9521837,0.9500851,0.9479941,0.9459093,0.94382924,0.9417527,0.9396785,0.9376057,0.9355334,0.93346083,0.9313873,0.92931235,0.92723536,0.9251561,0.9230742,0.92098945,0.91890186,0.9168112,0.9147177,0.9126213,0.9105224,0.90842104,0.9063177,0.9042128,0.9021067,0.9,0.9021067,0.9042128,0.9063177,0.90842104,0.9105224,0.9126213,0.9147177,0.9168112,0.91890186,0.92098945,0.9230742,0.9251561,0.92723536,0.92931235,0.9313873,0.93346083,0.9355334,0.9376057,0.9396785,0.9417527,0.94382924,0.9459093,0.9479941,0.9500851,0.9521837,0.9542917,0.9564109,0.95854336,0.96069133,0.9628572,0.9650436,0.96725345,0.9694899,0.9717563,0.97405636,0.9763942,0.97877413,0.98120093,0.9836798,0.9862163,0.9888167,0.9914876,0.99423635,0.9970709".split(","))
+
 
 # ---------------------------------------------------------------------------
 # Fixed-point helpers (exact driver behaviour, Python integers)
@@ -424,7 +432,13 @@ class Profile:
     input_speed_metric: str = "Euclidean"
     bias_mode: float = 0.0
     bias_enabled: bool = False
+    bias_curve: Optional[CurveSpec] = None
     hand_accel_scale: float = 0.0
+    hand_accel_limit: float = 2.0
+    hand_accel_scale_on: str = "Acceleration"
+    hand_accel_target: str = "Velocity"
+    hand_accel_detection_smoothing: str = "Normal"
+    smooth_hand: float = HV_SMOOTH_HAND_NORMAL
     input_smoothing_ms: float = 0.0
     output_smoothing_ms: float = 0.0
     rotation_h: float = 0.0
@@ -434,6 +448,11 @@ class Profile:
     normalize_output: bool = False
     invert_h: bool = False
     invert_v: bool = False
+    dimension_points: list[float] = field(default_factory=list)
+    dimension_mode: str = "Norm"
+    dimension_shape: float = 0.0
+    dimension_weights: list[float] = field(default_factory=list)
+    dimension_target: str = ""
     dimension_unsupported: bool = False
     legacy_ratio: float = 1.0
     legacy_settings_lines: list[str] = field(default_factory=list)
@@ -494,21 +513,27 @@ def parse_cc4_text(text: str, source_path: Optional[str] = None) -> Profile:
     x_curve = parse_cc4_curve(data.get("XCurve") or {})
     y_curve = parse_cc4_curve(data["YCurve"]) if data.get("YCurve") else None
 
-    dimension_unsupported = False
+    dimension_points: list[float] = []
+    dimension_mode = "Norm"
+    dimension_shape = 0.0
+    dimension_weights: list[float] = []
     dim = data.get("Dimension")
     if isinstance(dim, dict):
-        shape = float(dim.get("Shape", 0.0) or 0.0)
-        weights = dim.get("Weights") or []
-        mode = str(dim.get("Mode", "Norm") or "Norm")
-        if abs(shape) > 0.0:
-            dimension_unsupported = True
-        if any(abs(float(w)) > 0.0 for w in weights if w is not None):
-            dimension_unsupported = True
-        if mode not in ("Norm", "0"):
-            dimension_unsupported = True
-    if data.get("DimensionTarget") not in (None, "Velocity"):
-        dimension_unsupported = True
+        dimension_points = [float(x) for x in (dim.get("Points") or [])]
+        dimension_mode = str(dim.get("Mode", "Norm") or "Norm")
+        dimension_shape = float(dim.get("Shape", 0.0) or 0.0)
+        dimension_weights = [
+            float(w) for w in (dim.get("Weights") or []) if w is not None
+        ]
 
+    bias_curve = None
+    bias_curve_data = data.get("BiasCurve")
+    if isinstance(bias_curve_data, dict) and bias_curve_data.get("Points"):
+        bias_curve = parse_cc4_curve(bias_curve_data)
+
+    dimension_target = (
+        "" if data.get("DimensionTarget") is None else str(data.get("DimensionTarget"))
+    )
     bias_mode = float(data.get("BiasMode", 0.0) or 0.0)
     return Profile(
         name=name,
@@ -522,7 +547,15 @@ def parse_cc4_text(text: str, source_path: Optional[str] = None) -> Profile:
         input_speed_metric=str(data.get("InputSpeedMetric", "Euclidean") or "Euclidean"),
         bias_mode=bias_mode,
         bias_enabled=abs(bias_mode) > 0.0,
+        bias_curve=bias_curve,
         hand_accel_scale=float(data.get("HandAccelScale", 0.0) or 0.0),
+        hand_accel_limit=float(data.get("HandAccelLimit", 2.0) or 0.0),
+        hand_accel_scale_on=str(data.get("HandAccelScaleOn", "Acceleration") or "Acceleration"),
+        hand_accel_target=str(data.get("HandAccelTarget", "Velocity") or "Velocity"),
+        hand_accel_detection_smoothing=str(
+            data.get("HandAccelDetectionSmoothing", "Normal") or "Normal"
+        ),
+        smooth_hand=HV_SMOOTH_HAND_NORMAL,
         input_smoothing_ms=float(data.get("InputSmoothingTimeMs", 0.0) or 0.0),
         output_smoothing_ms=float(data.get("OutputSmoothingTimeMs", 0.0) or 0.0),
         rotation_h=float(data.get("RotationHorizontal", 0.0) or 0.0),
@@ -532,7 +565,11 @@ def parse_cc4_text(text: str, source_path: Optional[str] = None) -> Profile:
         normalize_output=bool(data.get("NormalizeOutput", False)),
         invert_h=bool(data.get("InvertHorizontal", False)),
         invert_v=bool(data.get("InvertVertical", False)),
-        dimension_unsupported=dimension_unsupported,
+        dimension_points=dimension_points,
+        dimension_mode=dimension_mode,
+        dimension_shape=dimension_shape,
+        dimension_weights=dimension_weights,
+        dimension_target=dimension_target,
     )
 
 
@@ -788,18 +825,163 @@ def profile_yx_ratio(profile: Profile) -> tuple[Optional[float], Optional[str]]:
     return factor, None
 
 
+def _smoothing_coefficient(ms: float) -> float:
+    if ms is None or ms == 0.0:
+        return 0.0
+    if ms < 0.0 or not math.isfinite(ms):
+        raise ValueError(f"invalid smoothing time: {ms!r}")
+    return -math.log(2.0) / ms
+
+
+def _hand_mode_target(profile: Profile) -> tuple[int, int]:
+    scale = profile.hand_accel_scale
+    mode = (
+        0
+        if profile.hand_accel_scale_on.strip().lower().startswith("decel")
+        else 1
+    )
+    if scale == 0.0:
+        return mode, 0
+    target_text = profile.hand_accel_target.strip().lower()
+    if target_text == "velocity":
+        target = 1
+    elif target_text == "sensitivity":
+        target = 2
+    else:
+        target = 0
+    return mode, target
+
+
+def _dimension_target_code(profile: Profile) -> int:
+    text = profile.dimension_target.strip().lower()
+    if text == "velocity":
+        return 1
+    if text == "sensitivity":
+        return 2
+    return 0
+
+
+def _dimension_matches_preset12(profile: Profile) -> bool:
+    if profile.dimension_mode.strip().lower() not in ("norm", "0"):
+        return False
+    if abs(profile.dimension_shape - 0.5) > 1e-12:
+        return False
+    if any(abs(w) > 1e-12 for w in profile.dimension_weights):
+        return False
+    if len(profile.dimension_points) != len(_DIM_PRESET12_POINTS):
+        return False
+    return all(
+        math.isclose(a, b, rel_tol=0.0, abs_tol=1e-9)
+        for a, b in zip(profile.dimension_points, _DIM_PRESET12_POINTS)
+    )
+
+
+def bias_table_for_profile(profile: Profile) -> list[float]:
+    if not profile.bias_enabled:
+        return []
+    if profile.bias_curve is not None:
+        model = CurveModel(profile.bias_curve)
+        raw = [model.get_y_raw(i / 127.0 * 90.0) for i in range(128)]
+    else:
+        raw = [i / 127.0 for i in range(128)]
+    values: list[float] = []
+    for value in raw:
+        if not math.isfinite(value):
+            raise ValueError("BiasCurve evaluated to a non-finite value")
+        values.append(min(max(value, 0.0), 1.0))
+    return values
+
+
+def dimension_table_for_profile(profile: Profile) -> list[float]:
+    code = _dimension_target_code(profile)
+    if code == 0:
+        return []
+    if not _dimension_matches_preset12(profile):
+        raise ValueError(
+            "Dimension shape/target modifies output and this Dimension "
+            "configuration is not the recovered Preset 12 table"
+        )
+    return list(_DIM_PRESET12_TABLE)
+
+
+def profile_feature_config(profile: Profile) -> dict:
+    bias_mode = 0.0
+    if profile.bias_enabled and profile.bias_mode != 0.0:
+        bias_mode = min(max(profile.bias_mode / 100.0, 0.0), 1.0)
+    hand_mode, hand_target = _hand_mode_target(profile)
+    if hand_target == 0:
+        hand_scale = 0.0
+    else:
+        hand_scale = float(profile.hand_accel_scale)
+    dim_target = _dimension_target_code(profile)
+    return {
+        "bias_mode": bias_mode,
+        "bias_table": bias_table_for_profile(profile) if bias_mode != 0.0 else [],
+        "in_smooth": _smoothing_coefficient(profile.input_smoothing_ms),
+        "out_smooth": _smoothing_coefficient(profile.output_smoothing_ms),
+        "smooth_hand": float(profile.smooth_hand),
+        "hand_axl_scale": hand_scale,
+        "hand_axl_cap": float(profile.hand_accel_limit),
+        "hand_axl_mode": int(hand_mode),
+        "hand_axl_target": int(hand_target),
+        "dimension_target": int(dim_target),
+        "dimension_table": dimension_table_for_profile(profile) if dim_target else [],
+    }
+
+
+def profile_needs_hv_features(profile: Profile) -> bool:
+    if profile.bias_enabled and abs(profile.bias_mode) > 0.0:
+        return True
+    if abs(profile.hand_accel_scale) > 0.0:
+        return True
+    if abs(profile.input_smoothing_ms) > 0.0:
+        return True
+    if abs(profile.output_smoothing_ms) > 0.0:
+        return True
+    if _dimension_target_code(profile) != 0:
+        return True
+    return False
+
+
 def profile_unsupported_reasons(profile: Profile) -> list[str]:
     reasons: list[str] = []
     if profile.input_speed_metric not in ("Euclidean", "Independent"):
         reasons.append(f"InputSpeedMetric={profile.input_speed_metric} is not supported")
-    if profile.bias_enabled or abs(profile.bias_mode) > 0.0:
-        reasons.append(f"BiasMode={profile.bias_mode:g} / directional bias is active")
+    if profile.bias_enabled and abs(profile.bias_mode) > 0.0:
+        if profile.bias_curve is not None:
+            try:
+                bias_table_for_profile(profile)
+            except ValueError as exc:
+                reasons.append(str(exc))
+    hand_mode, hand_target = _hand_mode_target(profile)
     if abs(profile.hand_accel_scale) > 0.0:
-        reasons.append(f"HandAccelScale={profile.hand_accel_scale:g} (hand-acceleration modulation not in modes 5/6)")
-    if abs(profile.input_smoothing_ms) > 0.0:
-        reasons.append(f"InputSmoothingTimeMs={profile.input_smoothing_ms:g}")
-    if abs(profile.output_smoothing_ms) > 0.0:
-        reasons.append(f"OutputSmoothingTimeMs={profile.output_smoothing_ms:g}")
+        if hand_target == 0:
+            reasons.append(
+                f"HandAccelTarget={profile.hand_accel_target} is not recognized"
+            )
+        if profile.hand_accel_scale_on.strip().lower() not in (
+            "acceleration",
+            "deceleration",
+        ):
+            reasons.append(
+                f"HandAccelScaleOn={profile.hand_accel_scale_on} is not recognized"
+            )
+        if profile.hand_accel_detection_smoothing.strip().lower() != "normal":
+            reasons.append(
+                "HandAccelDetectionSmoothing="
+                f"{profile.hand_accel_detection_smoothing} is not supported"
+            )
+        if profile.hand_accel_scale < -1.0:
+            reasons.append(
+                f"HandAccelScale={profile.hand_accel_scale:g} uses a different "
+                "hand-detector smoothing than the recovered default"
+            )
+    for label, ms in (
+        ("InputSmoothingTimeMs", profile.input_smoothing_ms),
+        ("OutputSmoothingTimeMs", profile.output_smoothing_ms),
+    ):
+        if ms < 0.0 or not math.isfinite(ms):
+            reasons.append(f"{label}={ms:g} is invalid")
     if abs(profile.rotation_h) > 0.0 or abs(profile.rotation_v) > 0.0:
         reasons.append("profile rotation is nonzero")
     if abs(profile.angle_snap_h) > 0.0 or abs(profile.angle_snap_v) > 0.0:
@@ -808,8 +990,15 @@ def profile_unsupported_reasons(profile: Profile) -> list[str]:
         reasons.append("NormalizeOutput=true")
     if profile.invert_h or profile.invert_v:
         reasons.append("axis inversion enabled")
-    if profile.dimension_unsupported:
-        reasons.append("Dimension shape/target modifies output")
+    dim_target_text = profile.dimension_target.strip().lower()
+    dim_code = _dimension_target_code(profile)
+    if dim_target_text not in ("", "none", "velocity", "sensitivity"):
+        reasons.append(f"DimensionTarget={profile.dimension_target} is not supported")
+    elif dim_code != 0 and not _dimension_matches_preset12(profile):
+        reasons.append(
+            "Dimension shape/target modifies output and this Dimension "
+            "configuration is not the recovered Preset 12 table"
+        )
     if math.isnan(profile.x_curve.custom_left_slope) or math.isnan(profile.x_curve.custom_right_slope):
         reasons.append("curve slope is undefined (NaN)")
     if profile.y_curve is not None and (
@@ -818,7 +1007,6 @@ def profile_unsupported_reasons(profile: Profile) -> list[str]:
     ):
         reasons.append("vertical curve slope is undefined (NaN)")
     return reasons
-
 
 def profile_lut_mode(profile: Profile) -> tuple[Optional[int], list[str], float, str]:
     """Choose mode 5 (single LUT) or mode 6 (H/V LUTs).
@@ -829,6 +1017,8 @@ def profile_lut_mode(profile: Profile) -> tuple[Optional[int], list[str], float,
     metric = "independent" if profile.input_speed_metric == "Independent" else "euclidean"
     if reasons:
         return None, reasons, 1.0, metric
+    if profile_needs_hv_features(profile):
+        return 6, [], 1.0, metric
     if profile.y_curve is not None:
         factor = curve_scale_factor(profile.x_curve, profile.y_curve)
         if metric == "euclidean" and factor is not None and 0.01 <= factor <= 16.0:
@@ -859,6 +1049,14 @@ def profile_notes(profile: Profile) -> list[str]:
             f"Mode 6 H/V LUT: SPEED_METRIC={metric}; horizontal curve from XCurve, "
             "vertical curve from YCurve (or same as X when YCurve is absent)"
         )
+        if profile_needs_hv_features(profile):
+            notes.append(
+                "Mode 6 Custom Curve stages: "
+                f"bias={profile.bias_mode:g}, input_smooth={profile.input_smoothing_ms:g}ms, "
+                f"output_smooth={profile.output_smoothing_ms:g}ms, "
+                f"hand_accel={profile.hand_accel_scale:g}, "
+                f"dimension_target={profile.dimension_target or 'off'}"
+            )
     elif mode == 5 and abs(ratio - 1.0) > 1e-15:
         notes.append(f"Y curve is X curve scaled by {ratio:g}; apply driver yx-ratio={ratio:g}")
     return notes
@@ -1396,6 +1594,17 @@ class HvLutResult:
     notes: list[str]
     unsupported_reasons: list[str]
     partial: bool = False
+    bias_mode: float = 0.0
+    bias_table: list[float] = field(default_factory=list)
+    in_smooth: float = 0.0
+    out_smooth: float = 0.0
+    smooth_hand: float = HV_SMOOTH_HAND_NORMAL
+    hand_axl_scale: float = 0.0
+    hand_axl_cap: float = 2.0
+    hand_axl_mode: int = 0
+    hand_axl_target: int = 0
+    dimension_target: int = 0
+    dimension_table: list[float] = field(default_factory=list)
 
 
 def generate_hv_lut(
@@ -1441,6 +1650,7 @@ def generate_hv_lut(
         max_error, max_error_x = horizontal.max_error, horizontal.max_error_x
     else:
         max_error, max_error_x = vertical.max_error, vertical.max_error_x
+    features = profile_feature_config(profile)
     return HvLutResult(
         profile_name=profile.name,
         dpi=float(dpi),
@@ -1455,6 +1665,17 @@ def generate_hv_lut(
         notes=notes,
         unsupported_reasons=reasons,
         partial=bool(reasons),
+        bias_mode=features["bias_mode"],
+        bias_table=features["bias_table"],
+        in_smooth=features["in_smooth"],
+        out_smooth=features["out_smooth"],
+        smooth_hand=features["smooth_hand"],
+        hand_axl_scale=features["hand_axl_scale"],
+        hand_axl_cap=features["hand_axl_cap"],
+        hand_axl_mode=features["hand_axl_mode"],
+        hand_axl_target=features["hand_axl_target"],
+        dimension_target=features["dimension_target"],
+        dimension_table=features["dimension_table"],
     )
 
 
@@ -1590,11 +1811,40 @@ def hv_lut_text(
     lines.append("VX=" + ",".join(p["x_text"] for p in v.points))
     lines.append("VY=" + ",".join(p["y_text"] for p in v.points))
     lines.append(f"METRIC={result.metric}")
+    lines.append(f"BIAS_MODE={format_decimal9(result.bias_mode)}")
+    if result.bias_mode != 0.0 and result.bias_table:
+        lines.append("BIAS_TABLE=" + ",".join(format_decimal9(x) for x in result.bias_table))
+    lines.append(f"IN_SMOOTH={format_decimal9(result.in_smooth)}")
+    lines.append(f"OUT_SMOOTH={format_decimal9(result.out_smooth)}")
+    lines.append(f"SMOOTH_HAND={format_decimal9(result.smooth_hand)}")
+    lines.append(f"HAND_AXL_SCALE={format_decimal9(result.hand_axl_scale)}")
+    lines.append(f"HAND_AXL_CAP={format_decimal9(result.hand_axl_cap)}")
+    lines.append(f"HAND_AXL_MODE={result.hand_axl_mode}")
+    lines.append(f"HAND_AXL_TARGET={result.hand_axl_target}")
+    lines.append(f"DIMENSION_TARGET={result.dimension_target}")
+    if result.dimension_target != 0 and result.dimension_table:
+        lines.append(
+            "DIMENSION_TABLE="
+            + ",".join(format_decimal9(x) for x in result.dimension_table)
+        )
     return "\n".join(lines) + "\n"
 
 
 def parse_hv_lut_text(text: str) -> dict:
     values = {}
+    scalar_float_keys = {
+        "BIAS_MODE": "bias_mode",
+        "IN_SMOOTH": "in_smooth",
+        "OUT_SMOOTH": "out_smooth",
+        "SMOOTH_HAND": "smooth_hand",
+        "HAND_AXL_SCALE": "hand_axl_scale",
+        "HAND_AXL_CAP": "hand_axl_cap",
+    }
+    scalar_int_keys = {
+        "HAND_AXL_MODE": "hand_axl_mode",
+        "HAND_AXL_TARGET": "hand_axl_target",
+        "DIMENSION_TARGET": "dimension_target",
+    }
     for line in text.splitlines():
         line = line.strip()
         for key in ("X", "Y", "VX", "VY"):
@@ -1610,11 +1860,34 @@ def parse_hv_lut_text(text: str) -> dict:
                 values[key] = raw
         if line.startswith("METRIC="):
             values["metric"] = line.split("=", 1)[1].strip().lower()
+        for file_key, out_key in scalar_float_keys.items():
+            if line.startswith(file_key + "="):
+                values[out_key] = parse_fpt_token(line.split("=", 1)[1])
+        for file_key, out_key in scalar_int_keys.items():
+            if line.startswith(file_key + "="):
+                values[out_key] = int(line.split("=", 1)[1].strip())
+        if line.startswith("BIAS_TABLE="):
+            values["bias_table"] = parse_fpt_list(line.split("=", 1)[1])
+        if line.startswith("DIMENSION_TABLE="):
+            values["dimension_table"] = parse_fpt_list(line.split("=", 1)[1])
     for key in ("X", "Y", "VX", "VY", "metric"):
         if key not in values:
             raise ValueError(f"H/V LUT text missing {key}")
     if len(values["X"]) != len(values["Y"]) or len(values["VX"]) != len(values["VY"]):
         raise ValueError("H/V LUT X/Y line lengths differ")
+    values.setdefault("bias_mode", 0)
+    values.setdefault("bias_table", [])
+    values.setdefault("in_smooth", 0)
+    values.setdefault("out_smooth", 0)
+    values.setdefault(
+        "smooth_hand", parse_fpt_token(format_decimal9(HV_SMOOTH_HAND_NORMAL))
+    )
+    values.setdefault("hand_axl_scale", 0)
+    values.setdefault("hand_axl_cap", parse_fpt_token("2.0"))
+    values.setdefault("hand_axl_mode", 0)
+    values.setdefault("hand_axl_target", 0)
+    values.setdefault("dimension_target", 0)
+    values.setdefault("dimension_table", [])
     return values
 
 
@@ -1630,8 +1903,14 @@ def profile_short_info(profile: Profile) -> dict:
         "bias_mode": profile.bias_mode,
         "bias_enabled": profile.bias_enabled,
         "hand_accel_scale": profile.hand_accel_scale,
+        "hand_accel_limit": profile.hand_accel_limit,
+        "hand_accel_scale_on": profile.hand_accel_scale_on,
+        "hand_accel_target": profile.hand_accel_target,
+        "hand_accel_detection_smoothing": profile.hand_accel_detection_smoothing,
+        "smooth_hand": profile.smooth_hand,
         "input_smoothing_ms": profile.input_smoothing_ms,
         "output_smoothing_ms": profile.output_smoothing_ms,
+        "dimension_target": profile.dimension_target,
         "rotation_h": profile.rotation_h,
         "rotation_v": profile.rotation_v,
         "angle_snap_h": profile.angle_snap_h,
@@ -1896,6 +2175,20 @@ def apply_hv_lut_result(
     vy = ",".join(str(p["y_raw"]) for p in result.vertical.points)
     metric_raw = "0" if result.metric == "independent" else "1"
 
+    def raw_fixed(value: float) -> str:
+        return str(parse_fpt_token(format_decimal9(value)))
+
+    bias_table_text = (
+        ",".join(format_decimal9(x) for x in result.bias_table)
+        if result.bias_mode != 0.0 and result.bias_table
+        else ""
+    )
+    dimension_table_text = (
+        ",".join(format_decimal9(x) for x in result.dimension_table)
+        if result.dimension_target != 0 and result.dimension_table
+        else ""
+    )
+
     prev = {
         "MODE": read_raw_param(sysfs_dir, "MODE"),
         "SENS_MULT": read_raw_param(sysfs_dir, "SENS_MULT"),
@@ -1914,13 +2207,27 @@ def apply_hv_lut_result(
         ("LUT_VX", vx, True),
         ("LUT_VY", vy, True),
         ("SPEED_METRIC", metric_raw, False),
+        ("BIAS_MODE", raw_fixed(result.bias_mode), False),
+        ("BIAS_TABLE", bias_table_text, True),
+        ("IN_SMOOTH", raw_fixed(result.in_smooth), False),
+        ("OUT_SMOOTH", raw_fixed(result.out_smooth), False),
+        ("SMOOTH_HAND", raw_fixed(result.smooth_hand), False),
+        ("HAND_AXL_SCALE", raw_fixed(result.hand_axl_scale), False),
+        ("HAND_AXL_CAP", raw_fixed(result.hand_axl_cap), False),
+        ("HAND_AXL_MODE", str(result.hand_axl_mode), False),
+        ("HAND_AXL_TARGET", str(result.hand_axl_target), False),
+        ("DIMENSION_TARGET", str(result.dimension_target), False),
+        ("DIMENSION_TABLE", dimension_table_text, True),
         ("MODE", "6", False),
         ("SENS_MULT", str(sens_raw), False),
         ("YX_RATIO", str(yx_raw), False),
     ]
     if not dry_run:
         for name, value, _quote in writes:
-            (sysfs_dir / name).write_text(value, encoding="utf-8")
+            # A zero-length write does not trigger a sysfs store callback;
+            # send a newline to clear tables/scalars represented by "".
+            payload = value if value != "" else "\n"
+            (sysfs_dir / name).write_text(payload, encoding="utf-8")
         if write_reset_scripts:
             for name, value, quote in writes:
                 write_reset_script(reset_dir, name, value, quote=quote)
@@ -1958,11 +2265,17 @@ def _print_profile_show(profile: Profile, dpi: float, json_mode: bool = False) -
     print(f"UseMouseDpi: {profile.use_mouse_dpi}  UseFixedTiming: {profile.use_fixed_timing}")
     print(f"InputSpeedMetric: {profile.input_speed_metric}")
     print(f"BiasMode: {profile.bias_mode:g} (enabled={profile.bias_enabled})")
-    print(f"HandAccelScale: {profile.hand_accel_scale:g}")
+    print(
+        f"HandAccelScale: {profile.hand_accel_scale:g} "
+        f"(limit={profile.hand_accel_limit:g}, on={profile.hand_accel_scale_on}, "
+        f"target={profile.hand_accel_target}, "
+        f"detection_smoothing={profile.hand_accel_detection_smoothing})"
+    )
     print(
         "Smoothing ms: input="
         f"{profile.input_smoothing_ms:g} output={profile.output_smoothing_ms:g}"
     )
+    print(f"DimensionTarget: {profile.dimension_target or 'none'}")
     print(f"Rotation: {profile.rotation_h:g},{profile.rotation_v:g}; AngleSnap: {profile.angle_snap_h:g},{profile.angle_snap_v:g}")
     print(f"NormalizeOutput: {profile.normalize_output}; Invert: {profile.invert_h},{profile.invert_v}")
     if profile.source_kind == "ccurve":
@@ -2157,6 +2470,17 @@ def _hv_result_json(profile: Profile, result: HvLutResult) -> dict:
         "notes": result.notes,
         "unsupported_reasons": result.unsupported_reasons,
         "partial": result.partial,
+        "bias_mode": result.bias_mode,
+        "bias_table": result.bias_table,
+        "in_smooth": result.in_smooth,
+        "out_smooth": result.out_smooth,
+        "smooth_hand": result.smooth_hand,
+        "hand_axl_scale": result.hand_axl_scale,
+        "hand_axl_cap": result.hand_axl_cap,
+        "hand_axl_mode": result.hand_axl_mode,
+        "hand_axl_target": result.hand_axl_target,
+        "dimension_target": result.dimension_target,
+        "dimension_table": result.dimension_table,
     }
 
 
@@ -2180,7 +2504,26 @@ def cmd_generate(args: argparse.Namespace) -> int:
             vx = ",".join(str(p["x_raw"]) for p in result.vertical.points)
             vy = ",".join(str(p["y_raw"]) for p in result.vertical.points)
             metric = "0" if result.metric == "independent" else "1"
-            text = f"X={hx}\nY={hy}\nVX={vx}\nVY={vy}\nMETRIC={metric}\n"
+            text = (
+                f"X={hx}\nY={hy}\nVX={vx}\nVY={vy}\nMETRIC={metric}\n"
+                f"BIAS_MODE={format_decimal9(result.bias_mode)}\n"
+                f"IN_SMOOTH={format_decimal9(result.in_smooth)}\n"
+                f"OUT_SMOOTH={format_decimal9(result.out_smooth)}\n"
+                f"SMOOTH_HAND={format_decimal9(result.smooth_hand)}\n"
+                f"HAND_AXL_SCALE={format_decimal9(result.hand_axl_scale)}\n"
+                f"HAND_AXL_CAP={format_decimal9(result.hand_axl_cap)}\n"
+                f"HAND_AXL_MODE={result.hand_axl_mode}\n"
+                f"HAND_AXL_TARGET={result.hand_axl_target}\n"
+                f"DIMENSION_TARGET={result.dimension_target}\n"
+            )
+            if result.bias_mode != 0.0 and result.bias_table:
+                text += "BIAS_TABLE=" + ",".join(
+                    format_decimal9(x) for x in result.bias_table
+                ) + "\n"
+            if result.dimension_target != 0 and result.dimension_table:
+                text += "DIMENSION_TABLE=" + ",".join(
+                    format_decimal9(x) for x in result.dimension_table
+                ) + "\n"
         else:
             x = ",".join(str(p["x_raw"]) for p in result.points)
             y = ",".join(str(p["y_raw"]) for p in result.points)
@@ -2251,6 +2594,13 @@ def cmd_apply(args: argparse.Namespace) -> int:
         print(f"  input-dpi={dpi:g}  sens-mult={info['sens_text']} ({info['sens_desc']})")
         print(f"  yx-ratio={info['yx_text']}")
         print(f"  SPEED_METRIC={result.metric}")
+        print(
+            f"  stages: bias={result.bias_mode:g} "
+            f"in_smooth={result.in_smooth:g} out_smooth={result.out_smooth:g} "
+            f"hand_scale={result.hand_axl_scale:g} cap={result.hand_axl_cap:g} "
+            f"mode={result.hand_axl_mode} target={result.hand_axl_target} "
+            f"dimension_target={result.dimension_target}"
+        )
         print(
             f"  H LUT points={len(result.horizontal.points)} max error={result.horizontal.max_error:.9g}; "
             f"V LUT points={len(result.vertical.points)} max error={result.vertical.max_error:.9g}"

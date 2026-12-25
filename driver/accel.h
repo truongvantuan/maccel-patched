@@ -71,6 +71,7 @@ const fpt NORMALIZED_DPI = fpt_fromint(1000);
 struct accel_carry {
   fpt x;
   fpt y;
+  struct hv_lut_state hv;
 };
 
 /*
@@ -182,8 +183,7 @@ static inline void sanitize_accel_args(struct accel_args *args) {
     break;
   }
   case hv_lut: {
-    if (args->args.hv_lut.metric > SPEED_METRIC_MAX)
-      args->args.hv_lut.metric = SPEED_METRIC_EUCLIDEAN;
+    hv_lut_sanitize_args(&args->args.hv_lut);
     break;
   }
   case lut:
@@ -240,7 +240,7 @@ static inline void prepare_accel_args_into(const struct accel_args *input,
     break;
   case hv_lut:
     prepare_hv_lut_curve_args_into(&prepared->args.hv_lut,
-                                   args.args.hv_lut.metric);
+                                   &args.args.hv_lut);
     break;
   case no_accel:
   default:
@@ -269,7 +269,7 @@ static inline struct vector sensitivity(fpt input_speed,
   switch (args.tag) {
   case hv_lut: {
     struct prepared_hv_lut_curve_args hv =
-        prepare_hv_lut_curve_args(args.args.hv_lut.metric);
+        prepare_hv_lut_curve_args(&args.args.hv_lut);
     return prepared_hv_lut_sensitivity(input_speed, input_speed, &hv,
                                        args.sens_mult, args.yx_ratio);
   }
@@ -392,29 +392,9 @@ f_accelerate_prepared(int *x, int *y, fpt time_interval_ms,
 
   struct vector sens;
   if (args->tag == hv_lut) {
-    const struct prepared_hv_lut_curve_args *hv = &args->args.hv_lut;
-    fpt speed_x;
-    fpt speed_y;
-
-    if (hv->metric == SPEED_METRIC_INDEPENDENT) {
-      speed_x = hv_clamp_speed(fpt_div(fpt_abs(dx), time_interval_ms));
-      speed_y = hv_clamp_speed(fpt_div(fpt_abs(dy), time_interval_ms));
-      maccel_set_last_speed(speed_x > speed_y ? speed_x : speed_y);
-    } else if (hv->metric == SPEED_METRIC_MAX) {
-      fpt ax = fpt_abs(dx);
-      fpt ay = fpt_abs(dy);
-      fpt speed = hv_clamp_speed(
-          fpt_div(ax > ay ? ax : ay, time_interval_ms));
-      speed_x = speed;
-      speed_y = speed;
-      maccel_set_last_speed(speed);
-    } else {
-      fpt speed = hv_clamp_speed(input_speed(dx, dy, time_interval_ms));
-      speed_x = speed;
-      speed_y = speed;
-    }
-    sens = prepared_hv_lut_sensitivity(speed_x, speed_y, hv,
-                                       args->sens_mult, args->yx_ratio);
+    sens = prepared_hv_lut_process(&args->args.hv_lut, dx, dy,
+                                   time_interval_ms, &carry->hv,
+                                   args->sens_mult, args->yx_ratio);
   } else {
     fpt speed_in = input_speed(dx, dy, time_interval_ms);
     sens = prepared_sensitivity(speed_in, args);
@@ -426,6 +406,9 @@ f_accelerate_prepared(int *x, int *y, fpt time_interval_ms,
 
   fpt dx_out = fpt_mul(dx, sens.x);
   fpt dy_out = fpt_mul(dy, sens.y);
+  if (args->tag == hv_lut)
+    hv_lut_apply_output_smoothing(&args->args.hv_lut, time_interval_ms,
+                                  &carry->hv, &dx_out, &dy_out);
 
   dx_out = fpt_add(dx_out, carry->x);
   dy_out = fpt_add(dy_out, carry->y);
