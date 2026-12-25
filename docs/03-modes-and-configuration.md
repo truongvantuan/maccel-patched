@@ -12,7 +12,8 @@ mode never touches other modes' parameters.
 | 2 | `synchronous` | `synchronous` | S-curve in log-speed around `SYNC_SPEED` |
 | 3 | `no_accel` | `no-accel` | 1× (plus sens-mult/DPI only) |
 | 4 | `synchronous_gain` | `synchronous-gain` | Integrated S-curve (Raw Accel parity), LUT — alternative |
-| 5 | `lut` | — (sysfs only) | Custom user look-up table (≤128 points, linear interpolation, flat ends); prepared + precomputed slopes |
+| 5 | `lut` | `lut` | Custom user look-up table (≤128 points, linear interpolation, flat ends); prepared + precomputed slopes |
+| 6 | `hv_lut` | `hv-lut` | Separate horizontal/vertical look-up tables with Independent, Euclidean, or Max speed metric |
 
 ## Mode 0 — Linear (daily)
 
@@ -146,8 +147,8 @@ fork, hardened for this tree. Sensitivity is read directly from a user
 table: input speed (normalized counts/ms at 1000 DPI) → **sensitivity
 multiplier**, linear interpolation between points, flat below the first and
 above the last point (same default "Flat / Limit" end behaviour as Custom
-Curve). Up to **128 points**. This is a separate mode; modes 0–4 are
-unchanged.
+Curve). Up to **128 points**. Mode 6 adds separate H/V tables; modes 0–4 are
+unchanged and mode 5 remains compatible.
 
 ### Configuration — patched CLI (installed) or sysfs
 
@@ -162,10 +163,12 @@ maccel set mode linear                   # back to daily Linear
 ```
 
 The local CLI patch (`patches/01-cli-lut.patch`, applied automatically by
-`fedora/install.sh --with-cli`) adds `lut` mode, `set/get lut-x/lut-y`,
-`set all lut` (hint), and a LUT tab in the TUI. It writes reset scripts for
-`LUT_X`, `LUT_Y`, and `MODE` automatically. Stock 0.7.0 CLI backups lack
-this support (sysfs fallback below follows the same wire format):
+`fedora/install.sh --with-cli`) adds `lut` and `hv-lut` modes,
+`set/get lut-x/lut-y`, `set/get lut-vx/lut-vy`, `set/get speed-metric`,
+`set all lut`/`hv-lut` hints, and LUT/H-V tabs in the TUI. It writes reset
+scripts for `LUT_X`, `LUT_Y` (and `LUT_VX`, `LUT_VY`, `SPEED_METRIC` for
+mode 6), and `MODE` automatically. Stock 0.7.0 CLI backups lack this
+support (sysfs fallback below follows the same wire format):
 
 ```bash
 P=/sys/module/maccel/parameters
@@ -226,6 +229,58 @@ EOF
 
 (Leave `set_last_MODE_value.sh` writing `0` to return to Linear at boot.)
 
+## Mode 6 — H/V LUT (separate horizontal and vertical curves)
+
+Mode 6 reproduces the recovered Custom Curve driver profile for exact
+separate H/V curves. It keeps the mode-5 horizontal table in `LUT_X`/`LUT_Y`
+and adds the vertical table in `LUT_VX`/`LUT_VY`, plus `SPEED_METRIC`:
+
+| `SPEED_METRIC` | Name | Input speed for lookup |
+| ---: | --- | --- |
+| 0 | Independent | Per axis: `abs(dx_norm)/dt` drives H, `abs(dy_norm)/dt` drives V |
+| 1 | Euclidean | One magnitude `sqrt(dx_norm² + dy_norm²)/dt` drives both curves |
+| 2 | Max component | `max(abs(dx_norm), abs(dy_norm))/dt` drives both curves |
+
+Curves use the same ≤128-point table format, clamping/sorting/merging, and
+prepared seqlock design as mode 5. Lookup speed is floored at the native
+Custom Curve driver minimum `0.01` counts/ms. Empty tables are identity.
+This is the mapping for official Preset 11 (Developer's Curve 1:
+`InputSpeedMetric=Independent`, separate X/Y curves). Directional bias,
+smoothing, hand-acceleration modulation, Dimension, and rotation/snap
+remain outside modes 5/6 and are refused by the helper.
+
+```bash
+maccel set lut-x "<horizontal speeds>"   # same format as mode 5
+maccel set lut-y "<horizontal sensitivities>"
+maccel set lut-vx "<vertical speeds>"
+maccel set lut-vy "<vertical sensitivities>"
+maccel set speed-metric 0                # 0 Independent, 1 Euclidean, 2 Max
+maccel set mode hv-lut                   # MODE=6
+maccel get mode                           # -> H/V Look-up Table
+maccel get lut-vx; maccel get lut-vy; maccel get speed-metric
+maccel set mode linear                   # back to daily Linear
+```
+
+Sysfs fallback:
+
+```bash
+P=/sys/module/maccel/parameters
+echo "<H speeds>" > $P/LUT_X
+echo "<H sens>"   > $P/LUT_Y
+echo "<V speeds>" > $P/LUT_VX
+echo "<V sens>"   > $P/LUT_VY
+echo 0            > $P/SPEED_METRIC
+echo 6            > $P/MODE
+# back to daily:
+echo 0 > $P/MODE
+: > $P/LUT_X; : > $P/LUT_Y; : > $P/LUT_VX; : > $P/LUT_VY
+```
+
+`presets/maccel_curve.py apply 11` / `presets/apply.sh
+11-developers-curve-1` generates both 128-point tables, selects
+`SPEED_METRIC=0`, sets exact Custom Curve scaling (`sens-mult =
+input-dpi/1000`, `yx-ratio=1.0`), and writes all reset scripts.
+
 ### Importing a Custom Curve (mouseacceleration.com) profile
 
 From the Custom Curve user guide: its graph is **input velocity (X) →
@@ -234,10 +289,11 @@ is a weighted cubic B-spline through control points; offset/slope
 default to **Flat / Limit**; input metric is **Euclidean** by default and
 output normalization uses **Sensitivity**. Those map directly to this LUT
 mode with Euclidean speed (`input_speed`), flat ends, and a direct Y
-multiplier. Custom Curve features not reproduced by this static LUT:
-velocity/output smoothing, Independent metric/bias, Dimension, angle
-snapping, hand-accel modulation, rules/profile hotkeys, and separate H/V
-curve shapes.
+multiplier. Mode 5 supports the single Euclidean curve; mode 6 adds
+separate H/V curves and the Independent/Euclidean/Max input metric.
+Custom Curve features not reproduced by modes 5/6: velocity/output
+smoothing, directional bias, Dimension, angle snapping, rotation/inversion,
+hand-accel modulation, and rules/profile hotkeys.
 
 The exact official `.cc4` preset definitions and a standalone core helper
 are bundled in this repo:
@@ -257,8 +313,8 @@ evaluator (including Edge points, Flat/Linear/Custom slopes, 512 samples and
 the application's `GetY` interpolation) and converts legacy `.ccurve` files
 using the same mapping as Custom Curve 4 (Weight 0.5, corner flag → Edge,
 trailing point as right-slope anchor, right slope clamped to `[-1,1]`).
-Mode-5 LUTs are generated at ≤128 points with driver-safe X spacing and
-Y clamping.
+Mode-5 single LUTs and mode-6 H/V LUTs are generated at ≤128 points per
+table with driver-safe X spacing and Y clamping.
 
 Alignment with maccel's 1000-DPI normalization:
 
@@ -279,12 +335,13 @@ Alignment with maccel's 1000-DPI normalization:
 - The helper sets `yx-ratio` to the profile's required ratio (`1.0` for
   official presets; legacy/scaled vertical curves use their scalar factor).
 
-Exact official presets 0–8, 15 and 16 are provided as generated static LUT
-files under `presets/` and apply through `presets/apply.sh`; presets 9–14
-and 17 need hand acceleration modulation or separate H/V curves and are
-explained in [11-custom-curve-presets.md](11-custom-curve-presets.md).
-The static `.lut` files for presets 15/16 assume DPI=1600; `apply.sh`
-always regenerates them for the live DPI.
+Exact official presets 0–8, 11, 15 and 16 are provided as generated static
+tables under `presets/` and apply through `presets/apply.sh` (preset 11 uses
+mode 6, `.hv`); presets 9, 10, 12–14 and 17 need hand acceleration
+modulation, bias, smoothing, or Dimension and are explained in
+[11-custom-curve-presets.md](11-custom-curve-presets.md). The static files
+for presets 15/16 assume DPI=1600; `apply.sh` always regenerates them for
+the live DPI.
 
 ## Common parameters
 

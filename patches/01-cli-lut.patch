@@ -1,5 +1,5 @@
 diff --git a/cli/src/main.rs b/cli/src/main.rs
-index 4377ba7..b2fa9bc 100644
+index 4377ba7..5243577 100644
 --- a/cli/src/main.rs
 +++ b/cli/src/main.rs
 @@ -4,8 +4,8 @@ use maccel_core::{
@@ -8,17 +8,21 @@ index 4377ba7..b2fa9bc 100644
      subcommads::*,
 -    AccelMode, NoAccelParamArgs, Param, ALL_COMMON_PARAMS, ALL_LINEAR_PARAMS, ALL_NATURAL_PARAMS,
 -    ALL_SYNCHRONOUS_GAIN_PARAMS, ALL_SYNCHRONOUS_PARAMS,
-+    AccelMode, LutParamArgs, NoAccelParamArgs, Param, ALL_COMMON_PARAMS, ALL_LINEAR_PARAMS,
-+    ALL_NATURAL_PARAMS, ALL_SYNCHRONOUS_GAIN_PARAMS, ALL_SYNCHRONOUS_PARAMS,
++    AccelMode, HvLutParamArgs, LutParamArgs, NoAccelParamArgs, Param, ALL_COMMON_PARAMS,
++    ALL_LINEAR_PARAMS, ALL_NATURAL_PARAMS, ALL_SYNCHRONOUS_GAIN_PARAMS, ALL_SYNCHRONOUS_PARAMS,
  };
  use maccel_tui::run_tui;
  
-@@ -87,7 +87,17 @@ fn main() -> anyhow::Result<()> {
+@@ -87,7 +87,30 @@ fn main() -> anyhow::Result<()> {
                      );
                      eprintln!();
                  }
 +                SetParamByModesSubcommands::Lut(LutParamArgs {}) => {
 +                    eprintln!("NOTE: configure the look-up table with `maccel set lut-x \"<x values>\"` and `maccel set lut-y \"<y values>\"`.");
++                    eprintln!();
++                }
++                SetParamByModesSubcommands::HvLut(HvLutParamArgs {}) => {
++                    eprintln!("NOTE: configure the H/V look-up tables with `maccel set lut-x/lut-y \"<values>\"` (horizontal) and `maccel set lut-vx/lut-vy \"<values>\"` (vertical); select the speed metric with `maccel set speed-metric 0|1|2`.");
 +                    eprintln!();
 +                }
              },
@@ -28,15 +32,29 @@ index 4377ba7..b2fa9bc 100644
 +            CliSubcommandSetParams::LutY { values } => {
 +                param_store.set_lut_values("LUT_Y", &values)?;
 +            }
++            CliSubcommandSetParams::LutVx { values } => {
++                param_store.set_lut_values("LUT_VX", &values)?;
++            }
++            CliSubcommandSetParams::LutVy { values } => {
++                param_store.set_lut_values("LUT_VY", &values)?;
++            }
++            CliSubcommandSetParams::SpeedMetric { value } => {
++                param_store.set_speed_metric(value)?;
++            }
              CliSubcommandSetParams::Mode { mode } => SysFsStore.set_current_accel_mode(mode)?,
          },
          CLiCommands::Get { command } => match command {
-@@ -123,7 +133,18 @@ fn main() -> anyhow::Result<()> {
+@@ -123,7 +146,32 @@ fn main() -> anyhow::Result<()> {
                      eprintln!();
                      print_all_params(ALL_COMMON_PARAMS.iter(), oneline, quiet)?;
                  }
 +                GetParamsByModesSubcommands::Lut => {
 +                    eprintln!("NOTE: the look-up table lives in LUT_X and LUT_Y; read them with `maccel get lut-x` / `maccel get lut-y`.");
++                    eprintln!();
++                    print_all_params(ALL_COMMON_PARAMS.iter(), oneline, quiet)?;
++                }
++                GetParamsByModesSubcommands::HvLut => {
++                    eprintln!("NOTE: the H/V tables live in LUT_X/LUT_Y and LUT_VX/LUT_VY; read them with `maccel get lut-x/lut-y/lut-vx/lut-vy` and `maccel get speed-metric`.");
 +                    eprintln!();
 +                    print_all_params(ALL_COMMON_PARAMS.iter(), oneline, quiet)?;
 +                }
@@ -47,10 +65,19 @@ index 4377ba7..b2fa9bc 100644
 +            CliSubcommandGetParams::LutY => {
 +                println!("{}", param_store.get_lut_values("LUT_Y")?);
 +            }
++            CliSubcommandGetParams::LutVx => {
++                println!("{}", param_store.get_lut_values("LUT_VX")?);
++            }
++            CliSubcommandGetParams::LutVy => {
++                println!("{}", param_store.get_lut_values("LUT_VY")?);
++            }
++            CliSubcommandGetParams::SpeedMetric => {
++                println!("{}", param_store.get_speed_metric()?);
++            }
              CliSubcommandGetParams::Mode => {
                  let mode = SysFsStore.get_current_accel_mode()?;
                  println!("{}\n", mode.as_title());
-@@ -147,6 +168,13 @@ fn main() -> anyhow::Result<()> {
+@@ -147,6 +195,20 @@ fn main() -> anyhow::Result<()> {
                          eprintln!();
                          print_all_params(ALL_COMMON_PARAMS.iter(), false, false)?;
                      }
@@ -61,14 +88,37 @@ index 4377ba7..b2fa9bc 100644
 +                        eprintln!();
 +                        print_all_params(ALL_COMMON_PARAMS.iter(), false, false)?;
 +                    }
++                    AccelMode::HvLut => {
++                        eprintln!(
++                            "NOTE: H/V LUT mode uses LUT_X/LUT_Y (horizontal) and LUT_VX/LUT_VY (vertical) plus SPEED_METRIC; read them with `maccel get lut-x/lut-y/lut-vx/lut-vy/speed-metric`."
++                        );
++                        eprintln!();
++                        print_all_params(ALL_COMMON_PARAMS.iter(), false, false)?;
++                    }
                  }
              }
          },
 diff --git a/crates/core/src/params.rs b/crates/core/src/params.rs
-index 19cf1c8..6856b3a 100644
+index 19cf1c8..fda89cb 100644
 --- a/crates/core/src/params.rs
 +++ b/crates/core/src/params.rs
-@@ -128,6 +128,10 @@ macro_rules! declare_params {
+@@ -33,6 +33,15 @@ macro_rules! make_curve_params_struct {
+             }
+         }
+     };
++    // H/V LUT mode carries the speed metric selector in C; expose it as a
++    // plain u32 so the Rust/C FFI layout matches `struct hv_lut_curve_args`.
++    (HvLut, ) => {
++        #[repr(C)]
++        #[derive(Debug, Clone, Copy, PartialEq, Default)]
++        pub struct HvLutCurveParams {
++            pub metric: u32,
++        }
++    };
+     // Case: no parameters, add a ZST field for FFI safety
+     ($mode:tt, ) => {
+         paste! {
+@@ -128,6 +137,16 @@ macro_rules! declare_params {
                      Param { name: crate::params::Param, value: f64 },
                      /// Set the acceleration mode (curve)
                      Mode { mode: crate::params::AccelMode },
@@ -76,10 +126,16 @@ index 19cf1c8..6856b3a 100644
 +                    LutX { values: String },
 +                    /// Set the LUT_Y sensitivity table (comma-separated values)
 +                    LutY { values: String },
++                    /// Set the LUT_VX vertical speed table (comma-separated values)
++                    LutVx { values: String },
++                    /// Set the LUT_VY vertical sensitivity table (comma-separated values)
++                    LutVy { values: String },
++                    /// Set the H/V LUT speed metric (0=Independent, 1=Euclidean, 2=Max)
++                    SpeedMetric { value: u32 },
                      /// Set the values for all parameters for a curve in order
                      All {
                          #[clap(subcommand)]
-@@ -151,6 +155,10 @@ macro_rules! declare_params {
+@@ -151,6 +170,16 @@ macro_rules! declare_params {
                      Param { name: crate::params::Param },
                      /// Get the current acceleration mode (curve)
                      Mode,
@@ -87,45 +143,57 @@ index 19cf1c8..6856b3a 100644
 +                    LutX,
 +                    /// Get the raw LUT_Y sensitivity table
 +                    LutY,
++                    /// Get the raw LUT_VX vertical speed table
++                    LutVx,
++                    /// Get the raw LUT_VY vertical sensitivity table
++                    LutVy,
++                    /// Get the H/V LUT speed metric
++                    SpeedMetric,
                      /// Get the values for all parameters for a curve in order
                      All {
                          /// Print the values in one line, separated by a space
-@@ -199,6 +207,7 @@ declare_params!(
+@@ -199,6 +228,8 @@ declare_params!(
          SyncGainMotivity,
          SyncGainSpeed,
      },
 +    Lut {},
++    HvLut {},
  );
  
  pub const ALL_SYNCHRONOUS_GAIN_PARAMS: &[Param] = ALL_SYNCHRONOUSGAIN_PARAMS;
-@@ -211,6 +220,7 @@ impl AccelMode {
+@@ -211,6 +242,8 @@ impl AccelMode {
              AccelMode::Synchronous => "Synchronous",
              AccelMode::NoAccel => "No Acceleration",
              AccelMode::SynchronousGain => "Synchronous (Gain)",
 +            AccelMode::Lut => "Look-up Table",
++            AccelMode::HvLut => "H/V Look-up Table",
          }
      }
  }
-@@ -332,6 +342,7 @@ fn format_param_value_works() {
+@@ -332,6 +365,8 @@ fn format_param_value_works() {
  fn synchronous_gain_has_stable_mode_and_parameter_names() {
      assert_eq!(AccelMode::NoAccel.ordinal(), 3);
      assert_eq!(AccelMode::SynchronousGain.ordinal(), 4);
 +    assert_eq!(AccelMode::Lut.ordinal(), 5);
++    assert_eq!(AccelMode::HvLut.ordinal(), 6);
      assert_eq!(Param::SyncGainGamma.name(), "SYNC_GAIN_GAMMA");
      assert_eq!(Param::SyncGainSmooth.name(), "SYNC_GAIN_SMOOTH");
      assert_eq!(Param::SyncGainMotivity.name(), "SYNC_GAIN_MOTIVITY");
 diff --git a/crates/core/src/persist.rs b/crates/core/src/persist.rs
-index 0e48843..a5f1773 100644
+index 0e48843..41a6144 100644
 --- a/crates/core/src/persist.rs
 +++ b/crates/core/src/persist.rs
-@@ -150,6 +150,45 @@ impl SysFsStore {
+@@ -150,6 +150,62 @@ impl SysFsStore {
  
          Ok(())
      }
 +
 +    pub fn set_lut_values(&mut self, name: &'static str, values: &str) -> anyhow::Result<()> {
 +        let path = parameter_path(name)?;
-+        std::fs::write(&path, values).with_context(|| {
++        // A zero-length write never reaches the kernel sysfs store callback;
++        // send a newline so an empty string actually clears the table.
++        let payload = if values.is_empty() { "\n" } else { values };
++        std::fs::write(&path, payload).with_context(|| {
 +            anyhow!(
 +                "Failed to write LUT table to '{}'. Use comma-separated decimal values (with '.') or raw fixed-point integers.",
 +                path.display()
@@ -138,6 +206,22 @@ index 0e48843..a5f1773 100644
 +
 +    pub fn get_lut_values(&self, name: &'static str) -> anyhow::Result<String> {
 +        get_paramater(name)
++    }
++
++    pub fn set_speed_metric(&mut self, value: u32) -> anyhow::Result<()> {
++        if value > 2 {
++            anyhow::bail!("SPEED_METRIC must be 0 (Independent), 1 (Euclidean), or 2 (Max)");
++        }
++        let path = parameter_path("SPEED_METRIC")?;
++        std::fs::write(&path, value.to_string())
++            .with_context(|| anyhow!("Failed to write SPEED_METRIC to '{}'", path.display()))?;
++        let raw = get_paramater("SPEED_METRIC")?;
++        save_lut_reset_script("SPEED_METRIC", &raw)?;
++        Ok(())
++    }
++
++    pub fn get_speed_metric(&self) -> anyhow::Result<String> {
++        get_paramater("SPEED_METRIC")
 +    }
 +}
 +
@@ -155,9 +239,7 @@ index 0e48843..a5f1773 100644
 +    }
 +    std::fs::write(
 +        format!("{script_dir}/set_last_{name}_value.sh"),
-+        format!(
-+            "echo \"{raw}\" > /sys/module/maccel/parameters/{name};"
-+        ),
++        format!("echo \"{raw}\" > /sys/module/maccel/parameters/{name};"),
 +    )
 +    .context("failed to write LUT reset script")?;
 +    Ok(())
@@ -165,45 +247,59 @@ index 0e48843..a5f1773 100644
  
  fn parameter_path(name: &'static str) -> anyhow::Result<PathBuf> {
 diff --git a/crates/core/src/sens_fns.rs b/crates/core/src/sens_fns.rs
-index f8e6226..50b9bd4 100644
+index f8e6226..598b90b 100644
 --- a/crates/core/src/sens_fns.rs
 +++ b/crates/core/src/sens_fns.rs
 @@ -1,6 +1,6 @@
  use crate::{
 -    AccelParams, AccelParamsByMode, LinearCurveParams, NaturalCurveParams, SynchronousCurveParams,
 -    SynchronousGainCurveParams,
-+    AccelParams, AccelParamsByMode, LinearCurveParams, LutCurveParams, NaturalCurveParams,
-+    SynchronousCurveParams, SynchronousGainCurveParams,
++    AccelParams, AccelParamsByMode, HvLutCurveParams, LinearCurveParams, LutCurveParams,
++    NaturalCurveParams, SynchronousCurveParams, SynchronousGainCurveParams,
      libmaccel::{self, fixedptc::Fpt},
      params::AllParamArgs,
  };
-@@ -37,6 +37,7 @@ impl AllParamArgs {
+@@ -37,6 +37,8 @@ impl AllParamArgs {
                      sync_gain_speed: self.sync_gain_speed,
                  })
              }
 +            AccelMode::Lut => AccelParamsByMode::Lut(LutCurveParams { _ffi_guard: [] }),
++            AccelMode::HvLut => AccelParamsByMode::HvLut(HvLutCurveParams { metric: 0 }),
          };
  
          AccelParams {
 diff --git a/tui/src/app.rs b/tui/src/app.rs
-index 9b0a391..6bafae8 100644
+index 9b0a391..b06a603 100644
 --- a/tui/src/app.rs
 +++ b/tui/src/app.rs
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
  use maccel_core::ALL_COMMON_PARAMS;
++use maccel_core::ALL_HVLUT_PARAMS;
  use maccel_core::ALL_LINEAR_PARAMS;
 +use maccel_core::ALL_LUT_PARAMS;
  use maccel_core::ALL_MODES;
  use maccel_core::ALL_NATURAL_PARAMS;
  use maccel_core::ALL_NOACCEL_PARAMS;
-@@ -124,6 +125,18 @@ impl App {
+@@ -124,6 +126,30 @@ impl App {
                          }),
                      ),
                  ),
 +                Screen::new(
 +                    AccelMode::Lut,
 +                    collect_inputs_for_params(ALL_LUT_PARAMS, context.clone()),
++                    Box::new(
++                        SensitivityGraph::new(context.clone()).on_y_axix_bounds_update(|ctx| {
++                            let upper_bound =
++                                f64::from(get_param_value_from_ctx!(ctx, SensMult)) * 4.0;
++
++                            [0.0, upper_bound.max(1.0)]
++                        }),
++                    ),
++                ),
++                Screen::new(
++                    AccelMode::HvLut,
++                    collect_inputs_for_params(ALL_HVLUT_PARAMS, context.clone()),
 +                    Box::new(
 +                        SensitivityGraph::new(context.clone()).on_y_axix_bounds_update(|ctx| {
 +                            let upper_bound =

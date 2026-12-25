@@ -65,8 +65,10 @@ static inline fpt lut_clamp_value(fpt value, fpt low, fpt high) {
 }
 
 static inline void
-prepare_lut_curve_args_into(struct prepared_lut_curve_args *out) {
-  unsigned int n = LUT_COUNT_X < LUT_COUNT_Y ? LUT_COUNT_X : LUT_COUNT_Y;
+prepare_lut_table_into(struct prepared_lut_curve_args *out, const fpt *raw_x,
+                       const fpt *raw_y, unsigned int count_x,
+                       unsigned int count_y) {
+  unsigned int n = count_x < count_y ? count_x : count_y;
   unsigned int i;
 
   out->count = 0;
@@ -77,8 +79,8 @@ prepare_lut_curve_args_into(struct prepared_lut_curve_args *out) {
 
   /* Clamp raw rows into the local arrays (no stack copy of the table). */
   for (i = 0; i < n; i++) {
-    out->x[i] = lut_clamp_value(LUT_TABLE_X[i], 0, MACCEL_LUT_MAX_X);
-    out->y[i] = lut_clamp_value(LUT_TABLE_Y[i], MACCEL_LUT_MIN_Y,
+    out->x[i] = lut_clamp_value(raw_x[i], 0, MACCEL_LUT_MAX_X);
+    out->y[i] = lut_clamp_value(raw_y[i], MACCEL_LUT_MIN_Y,
                                 MACCEL_LUT_MAX_Y);
   }
 
@@ -120,6 +122,12 @@ prepare_lut_curve_args_into(struct prepared_lut_curve_args *out) {
       out->slope[i] = fpt_div(out->y[i + 1] - out->y[i],
                               out->x[i + 1] - out->x[i]);
   }
+}
+
+static inline void
+prepare_lut_curve_args_into(struct prepared_lut_curve_args *out) {
+  prepare_lut_table_into(out, LUT_TABLE_X, LUT_TABLE_Y, LUT_COUNT_X,
+                         LUT_COUNT_Y);
 }
 
 static inline struct prepared_lut_curve_args prepare_lut_curve_args(void) {

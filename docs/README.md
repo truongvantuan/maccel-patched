@@ -20,7 +20,7 @@ done alongside it on the same machine (HP EliteDesk 405 G6).
 | --- | --- |
 | [01-project-history.md](01-project-history.md) | Full chronology, commit by commit, and session-by-session summary |
 | [02-architecture-and-driver.md](02-architecture-and-driver.md) | Driver architecture, hot path, per-device runtime, parameter layer, sanitization |
-| [03-modes-and-configuration.md](03-modes-and-configuration.md) | All six modes (incl. Custom LUT mode 5), math, parameters, CLI/sysfs usage, Custom Curve mapping, Windows-EPP fitting |
+| [03-modes-and-configuration.md](03-modes-and-configuration.md) | All seven modes (incl. Custom LUT mode 5 and H/V LUT mode 6), math, parameters, CLI/sysfs usage, Custom Curve mapping, Windows-EPP fitting |
 | [04-fedora-deployment.md](04-fedora-deployment.md) | Fedora install, DKMS, Secure Boot, udev/boot persistence, CLI builds |
 | [05-system-optimization.md](05-system-optimization.md) | Fedora/GNOME desktop tuning done alongside (kernel, BORE, tuned, network, cleanup) |
 | [06-testing-and-benchmarks.md](06-testing-and-benchmarks.md) | Test suites, live uinput tests, benchmarks, and measured numbers |
@@ -28,7 +28,7 @@ done alongside it on the same machine (HP EliteDesk 405 G6).
 | [08-rollback-and-troubleshooting.md](08-rollback-and-troubleshooting.md) | Rollback snapshot, restore procedure, common problems |
 | [09-decisions-and-known-limits.md](09-decisions-and-known-limits.md) | Key decisions, rejected options, and known limitations |
 | [10-community-forks-review.md](10-community-forks-review.md) | 2026-12-25 survey of all 23 upstream forks/branches: LUT mode, paccel rewrite, classic accel, Nix fixes, security findings |
-| [11-custom-curve-presets.md](11-custom-curve-presets.md) | Custom Curve 4 official `.cc4` presets (exact installer definitions), standalone `.cc4`/`.ccurve` evaluator and LUT helper, legacy conversion, static LUT error table, unsupported presets, usage/verification |
+| [11-custom-curve-presets.md](11-custom-curve-presets.md) | Custom Curve 4 official `.cc4` presets (exact installer definitions), standalone `.cc4`/`.ccurve` evaluator and LUT/H-V helper, mode-6 recovered native driver semantics, legacy conversion, static LUT error table, unsupported presets, usage/verification |
 
 The root [README.md](../README.md) remains the short user-facing overview;
 `fedora/README.md` holds Fedora install details. This folder is the complete
@@ -52,16 +52,17 @@ pointer is a real risk.
 **State as of 2026-12-24.**
 
 - All commits on `main` are pushed to `origin/main`.
-- Driver tests: **76/76 pass** (64-bit full suite; LUT, gain and magnitude
-  suites also green at `FIXEDPT_BITS=32`). Existing mode 0–3 snapshot
-  outputs unchanged by every integration/optimization.
+- Driver tests: **90/90 pass** (64-bit full suite; LUT/H-V, gain and
+  magnitude suites also green at `FIXEDPT_BITS=32`). Existing mode 0–3
+  snapshot outputs unchanged by every integration/optimization.
 - New 2026-12-25 (community recommendations): **custom LUT mode 5**
   (`LUT_X`/`LUT_Y` comma-separated params, up to 128 points, clamped/sorted,
   prepared seqlock with precomputed slopes) and **multi-event frame
   aggregation** (`sum_x/sum_y` per SYN_REPORT in the per-device runtime).
   **CLI support** via local `patches/01-cli-lut.patch` applied by
-  `fedora/install.sh --with-cli` (`set mode lut`, `set/get lut-x|lut-y`, LUT
-  TUI tab, automatic reset scripts; stock 0.7.0 backup still sysfs-only).
+  `fedora/install.sh --with-cli` (`set mode lut|hv-lut`,
+  `set/get lut-x|lut-y|lut-vx|lut-vy`, `set/get speed-metric`, LUT/H-V TUI
+  tabs, automatic reset scripts; stock 0.7.0 backup still sysfs-only).
   LUT bench 55.8 ns; single40 = double20 = triple10 live output, cancel
   20+(-20) = 0.
 - Custom Curve presets (2026-12-25): replaced the initial preview-SVG
@@ -76,8 +77,12 @@ pointer is a real risk.
   presets (15/16, legacy `.ccurve`) for the live `INPUT_DPI`. Presets 9–14
   and 17 need Hand Accel Modulation / separate H/V curves / bias /
   smoothing not in the driver and are refused/documented; Preset 0 maps to
-  `no_accel`. Verified helper tests (28), driver tests, exact app reference
-  values, and live apply then restored the daily state.
+  `no_accel`. Added **mode 6 H/V LUT** (`LUT_VX`/`LUT_VY`, `SPEED_METRIC`,
+  `hv_lut` ordinal 6) from the recovered native `ccmouaxl.sys` profile
+  pipeline: separate horizontal/vertical curves with Independent/Euclidean/
+  Max metric, exact Preset 11 support (`.hv`). Verified 30 helper tests,
+  90 driver tests, kernel build, and patched CLI build; live apply restored
+  the daily state.
 - Live mouse: daily **Linear** profile restored after the gain experiments
   (accel 0.15, offset 0, output-cap 3.9, sens-mult 0.62, 1600 DPI); gain
   parameters at defaults. Synchronous Gain (mode 4) remains available; the
@@ -118,9 +123,10 @@ pointer is a real risk.
   updates applied, PSI-io false positive traced to amdgpu flip waits.
   Note: `/etc/selinux/config` is currently `SELINUX=disabled` (set
   2026-12-17) — not changed by this work; restore `enforcing` if desired.
-- CLI: locally patched 0.7.0 (PR #119 branch + `patches/01-cli-lut.patch`)
-  installed at `/usr/bin/maccel`, supporting modes 0–5, `lut-x`/`lut-y`, and
-  automatic reset scripts. Stock binaries backed up at
+- CLI: locally patched 0.7.0 (PR #119 branch + `patches/01-cli-lut.patch`),
+  supporting modes 0–6, `lut-x`/`lut-y`/`lut-vx`/`lut-vy`/`speed-metric`, and
+  automatic reset scripts; rebuild/reinstall via `fedora/install.sh --with-cli`
+  to update `/usr/bin/maccel` to the mode-6-patched binary. Stock binaries backed up at
   `/usr/local/bin/maccel-0.6.0.bak` and
   `/usr/local/bin/maccel-0.7.0-stock.bak`.
 - Desktop (same sessions): BORE scheduler adopted (scx_lavd unit kept but
@@ -142,6 +148,7 @@ pointer is a real risk.
 | Per-report cost (Linear, prepared) | ~260 ns (0.6.0) → 164 ns (prepared) → **55–57 ns** after 2026-12-24 sqrt/interval optimization (~78% less than 0.6.0) |
 | Per-report cost (Gain, prepared) | Prepared LUT **65–66 ns** after 2026-12-24 optimization (was 166 ns); high-speed extrapolation line precomputed; kernel path no longer copies prepared union |
 | Per-report cost (Custom LUT, prepared) | **55.8 ns** (mode 5, 2026-12-25): bounded binary search + one multiply; precomputed slopes under prepared seqlock |
+| H/V LUT (mode 6) | Separate horizontal/vertical prepared tables, Independent/Euclidean/Max metric, Preset 11 exact curve mapping; 90 driver tests pass |
 | Panic risk | Saturating division + dt guards; 200k-report stress bounded, no oops |
 | New mode (Synchronous Gain) | Integrated, live-verified (probe avg matched prediction), extreme-value tested, optimized on 2026-12-22/24 |
 | Mouse feel | Daily profile is Linear (sens-mult 0.62 at 1600 DPI); Synchronous Gain mode 4 integrated as an alternative with flat-1:1 and Windows-EPP fits documented |

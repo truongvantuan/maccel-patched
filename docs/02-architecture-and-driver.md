@@ -14,8 +14,9 @@
 | `driver/accel/natural.h` | Natural curve |
 | `driver/accel/synchronous.h` | Legacy Synchronous curve |
 | `driver/accel/synchronous_gain.h` | Synchronous Gain curve (mode 4, integrated LUT) |
-| `driver/accel/lut.h` | Custom user LUT curve (mode 5, prepared 128-point table with slopes) |
-| `driver/accel/mode.h` | `enum accel_mode` (0 linear, 1 natural, 2 synchronous, 3 no_accel, 4 synchronous_gain, 5 lut) |
+| `driver/accel/lut.h` | Custom user LUT curve (mode 5; reusable prepared 128-point table with slopes) |
+| `driver/accel/hv_lut.h` | Mode 6 separate horizontal/vertical LUTs with `SPEED_METRIC` (Independent/Euclidean/Max) |
+| `driver/accel/mode.h` | `enum accel_mode` (0 linear, 1 natural, 2 synchronous, 3 no_accel, 4 synchronous_gain, 5 lut, 6 hv_lut) |
 | `driver/fixedptc.h`, `math.h`, `speed.h` | Q32.32 fixed point, math helpers, speed computation |
 | `driver/tests/` | Userspace test suites (greatest framework), snapshots |
 | `tests/uinput_isolation.c` | Real-kernel two-mouse end-to-end test + stress |
@@ -52,14 +53,15 @@ Consequences:
   division, and no `fpt_ln`/`fpt_div` for curve constants.
 - Linear with `offset == 0` (the daily profile) skips the generic
   `accel*(speed²/speed)` divide entirely: `sens = accel*speed` directly.
-- `struct prepared_accel_args` is now ~3 KB because its union carries both
-  the 97-entry gain LUT and the 128-point custom LUT (X, Y and precomputed
-  segment slopes). The kernel path never copies that union per report:
-  `f_accelerate_cached()` reads the published struct directly inside the
-  seqlock and retries (restoring input/carry) only if a parameter write
-  overlapped. Linear reports touch only common + linear cache lines. The
-  build slot for the next snapshot is static (`next_cached_args`, used only
-  by serialized writers), so the ~3 KB union never lands on a kernel stack.
+- `struct prepared_accel_args` is ~6 KB because its union carries the
+  97-entry gain LUT and the mode-5/mode-6 custom LUT tables (two 128-point
+  tables with X, Y and precomputed segment slopes for mode 6). The kernel
+  path never copies that union per report: `f_accelerate_cached()` reads the
+  published struct directly inside the seqlock and retries (restoring
+  input/carry) only if a parameter write overlapped. Linear reports touch
+  only common + linear cache lines. The build slot for the next snapshot is
+  static (`next_cached_args`, used only by serialized writers), so the
+  union never lands on a kernel stack.
 - Synchronous Gain builds its 97-point LUT at prepare time (~40–50 µs at a
   sysfs write) — readers never wait for it. Activation constants are built
   once per LUT rebuild (not per trapezoid sample); the hot lookup uses a
@@ -72,6 +74,13 @@ Consequences:
   (`prepare_lut_curve_args_into`). The hot path is one bounded binary search
   (≤ 7 iterations for 128 points) plus one multiply — no divide per report.
   Empty table → identity; single point → constant.
+- H/V LUT mode (mode 6) reuses the same table preparation for both axes
+  (`LUT_X`/`LUT_Y` horizontal, `LUT_VX`/`LUT_VY` vertical) and stores
+  `SPEED_METRIC`. Independent uses `|dx|/dt` and `|dy|/dt` per axis;
+  Euclidean uses one magnitude speed for both; Max uses the larger axis.
+  Lookup speed is floored at the native Custom Curve driver minimum `0.01`
+  counts/ms. This reproduces the recovered `ccmouaxl.sys` profile pipeline
+  for Preset 11 (separate curves + Independent metric, no bias/smoothing).
 
 ## Per-device runtime
 
@@ -107,11 +116,12 @@ invented speed from a huge delta); `dt == 0` is identity; `dt` clamped to
   calls `refresh_cached_args()` (re-prepare + seqlock publish).
 - **Read:** emits the raw fixed-point integer, so the sysfs ABI and CLI are
   unchanged from upstream.
-- **MODE:** accepts 0–5 (`linear`…`synchronous_gain`, `lut`); `6` → `-EINVAL`
-  (verified live). `LUT_X`/`LUT_Y` are custom comma-separated array
+- **MODE:** accepts 0–6 (`linear`…`synchronous_gain`, `lut`, `hv_lut`).
+  `LUT_X`/`LUT_Y` and `LUT_VX`/`LUT_VY` are custom comma-separated array
   callbacks using the same `parse_fpt()` syntax (raw fixed-point integers or
   decimals), reject malformed input and more than 128 values, preserve the
   old table on error, and publish through the same lock + seqlock refresh.
+  `SPEED_METRIC` accepts `0` (Independent), `1` (Euclidean), or `2` (Max).
 
 ## Sanitization bounds (`sanitize_accel_args`, `accel.h`)
 
@@ -123,7 +133,7 @@ invented speed from a huge delta); `dt == 0` is identity; `dt` clamped to
 | Linear `accel` / `offset` | `[0, 128]` / `[0, 1000]`; `output_cap>0` clamped `[1, 64]` |
 | Natural | denormal decay/limit lifted off their edges; offset `[0, 1000]` |
 | Synchronous **and** Synchronous Gain (shared `sanitize_sync_curve`) | gamma `(→1 if ≤0)` then `[0.001, 8]`; smooth `[0, 1]`; motivity ≤1.01→1.01 then `[1.01, 16]`; sync-speed ≤0.01→0.01 then capped `[0.01, 16384]` |
-| Custom LUT (`lut.h`) | X clamped `[0, 16384]` and sorted; Y clamped `[0.01, 64]`; rows within `0.0001` c/ms merged (later Y wins, preserving a safe segment slope); empty table = 1.0 |
+| Custom LUT / H-V LUT (`lut.h`, `hv_lut.h`) | X clamped `[0, 16384]` and sorted; Y clamped `[0.01, 64]`; rows within `0.0001` c/ms merged (later Y wins, preserving a safe segment slope); empty table = 1.0; mode-6 metric >2 sanitized to Euclidean; lookup speed floor `0.01` c/ms |
 | Final sensitivity | clamped `[0, 64]` per axis |
 | Input deltas / speed | ±4096 counts; speed bounded in `speed.h` |
 

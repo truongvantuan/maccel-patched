@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Apply an official Custom Curve preset through the standalone helper and the
-# patched maccel LUT mode (mode 5).
+# patched maccel LUT modes (mode 5 single table, mode 6 H/V tables).
 #
 # Usage:
 #   presets/apply.sh --list
@@ -22,17 +22,19 @@ Usage: $0 --list | <preset> [SENS_MULT=<value>]
        $0 <preset> [helper apply options...]
 
 Presets and official .cc4 definitions live in $dir.
-The helper regenerates the mode-5 LUT for the live maccel INPUT_DPI and writes
-the sysfs parameters plus /var/opt/maccel/resets reset scripts.
+The helper regenerates the mode-5 or mode-6 LUT for the live maccel
+INPUT_DPI and writes the sysfs parameters plus /var/opt/maccel/resets reset
+scripts.
 EOF
   exit 0
 fi
 
 if [[ "$arg" == "--list" ]]; then
   echo "Available Custom Curve LUT presets:"
-  for f in "$dir"/*.lut; do
-    printf '  %s\n' "$(basename "$f" .lut)"
-  done
+  for f in "$dir"/*.lut "$dir"/*.hv; do
+    [[ -e "$f" ]] || continue
+    basename "${f%.*}"
+  done | sort | sed 's/^/  /'
   exit 0
 fi
 

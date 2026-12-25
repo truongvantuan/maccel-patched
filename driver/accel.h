@@ -3,6 +3,7 @@
 
 #include "accel/linear.h"
 #include "accel/lut.h"
+#include "accel/hv_lut.h"
 #include "accel/mode.h"
 #include "accel/natural.h"
 #include "accel/synchronous.h"
@@ -20,6 +21,7 @@ union __accel_args {
   struct synchronous_curve_args synchronous;
   struct synchronous_gain_curve_args synchronous_gain;
   struct lut_curve_args lut;
+  struct hv_lut_curve_args hv_lut;
   struct no_accel_curve_args no_accel;
 };
 
@@ -44,6 +46,7 @@ union __prepared_accel_args {
   struct prepared_synchronous_curve_args synchronous;
   struct prepared_synchronous_gain_curve_args synchronous_gain;
   struct prepared_lut_curve_args lut;
+  struct prepared_hv_lut_curve_args hv_lut;
   struct no_accel_curve_args no_accel;
 };
 
@@ -89,6 +92,12 @@ struct accel_carry {
 #define MACCEL_MAX_SYNC_SPEED fpt_rconst(16384.0)
 /* Physically impossible for one report; guards fixed point overflow. */
 #define MACCEL_MAX_INPUT 4096
+/* 100000 is not representable in Q16.16 (32-bit fixed point). */
+#if FIXEDPT_BITS == 64
+#define MACCEL_MAX_INPUT_DPI fpt_rconst(100000.0)
+#else
+#define MACCEL_MAX_INPUT_DPI fpt_rconst(16000.0)
+#endif
 
 static inline fpt fpt_clamp(fpt value, fpt low, fpt high) {
   if (value < low)
@@ -120,8 +129,8 @@ static inline void sanitize_accel_args(struct accel_args *args) {
   /* A DPI below 1 makes 1000/dpi large enough to overflow fixed point. */
   if (args->input_dpi < FIXEDPT_ONE)
     args->input_dpi = FIXEDPT_ONE;
-  if (args->input_dpi > fpt_rconst(100000.0))
-    args->input_dpi = fpt_rconst(100000.0);
+  if (args->input_dpi > MACCEL_MAX_INPUT_DPI)
+    args->input_dpi = MACCEL_MAX_INPUT_DPI;
   if (args->angle_rotation_deg != 0) {
     /* Keep the sine/cosine arguments finite and small. */
     args->angle_rotation_deg =
@@ -170,6 +179,11 @@ static inline void sanitize_accel_args(struct accel_args *args) {
     struct synchronous_gain_curve_args *gain = &args->args.synchronous_gain;
     sanitize_sync_curve(&gain->gamma, &gain->smooth, &gain->motivity,
                         &gain->sync_speed);
+    break;
+  }
+  case hv_lut: {
+    if (args->args.hv_lut.metric > SPEED_METRIC_MAX)
+      args->args.hv_lut.metric = SPEED_METRIC_EUCLIDEAN;
     break;
   }
   case lut:
@@ -224,6 +238,10 @@ static inline void prepare_accel_args_into(const struct accel_args *input,
   case lut:
     prepare_lut_curve_args_into(&prepared->args.lut);
     break;
+  case hv_lut:
+    prepare_hv_lut_curve_args_into(&prepared->args.hv_lut,
+                                   args.args.hv_lut.metric);
+    break;
   case no_accel:
   default:
     break;
@@ -249,6 +267,12 @@ static inline struct vector sensitivity(fpt input_speed,
   fpt sens;
 
   switch (args.tag) {
+  case hv_lut: {
+    struct prepared_hv_lut_curve_args hv =
+        prepare_hv_lut_curve_args(args.args.hv_lut.metric);
+    return prepared_hv_lut_sensitivity(input_speed, input_speed, &hv,
+                                       args.sens_mult, args.yx_ratio);
+  }
   case lut:
     dbg("accel mode %d: lut", args.tag);
     sens = __lut_sens_fun(input_speed, args.args.lut);
@@ -287,6 +311,10 @@ prepared_sensitivity(fpt input_speed,
   fpt sens;
 
   switch (args->tag) {
+  case hv_lut:
+    return prepared_hv_lut_sensitivity(input_speed, input_speed,
+                                       &args->args.hv_lut, args->sens_mult,
+                                       args->yx_ratio);
   case lut:
     dbg("accel mode %d: lut", args->tag);
     sens = __prepared_lut_sens_fun(input_speed, &args->args.lut);
@@ -362,8 +390,35 @@ f_accelerate_prepared(int *x, int *y, fpt time_interval_ms,
   dx = fpt_mul(dx, args->dpi_factor);
   dy = fpt_mul(dy, args->dpi_factor);
 
-  fpt speed_in = input_speed(dx, dy, time_interval_ms);
-  struct vector sens = prepared_sensitivity(speed_in, args);
+  struct vector sens;
+  if (args->tag == hv_lut) {
+    const struct prepared_hv_lut_curve_args *hv = &args->args.hv_lut;
+    fpt speed_x;
+    fpt speed_y;
+
+    if (hv->metric == SPEED_METRIC_INDEPENDENT) {
+      speed_x = hv_clamp_speed(fpt_div(fpt_abs(dx), time_interval_ms));
+      speed_y = hv_clamp_speed(fpt_div(fpt_abs(dy), time_interval_ms));
+      maccel_set_last_speed(speed_x > speed_y ? speed_x : speed_y);
+    } else if (hv->metric == SPEED_METRIC_MAX) {
+      fpt ax = fpt_abs(dx);
+      fpt ay = fpt_abs(dy);
+      fpt speed = hv_clamp_speed(
+          fpt_div(ax > ay ? ax : ay, time_interval_ms));
+      speed_x = speed;
+      speed_y = speed;
+      maccel_set_last_speed(speed);
+    } else {
+      fpt speed = hv_clamp_speed(input_speed(dx, dy, time_interval_ms));
+      speed_x = speed;
+      speed_y = speed;
+    }
+    sens = prepared_hv_lut_sensitivity(speed_x, speed_y, hv,
+                                       args->sens_mult, args->yx_ratio);
+  } else {
+    fpt speed_in = input_speed(dx, dy, time_interval_ms);
+    sens = prepared_sensitivity(speed_in, args);
+  }
   sens.x = fpt_clamp(sens.x, 0, MACCEL_MAX_TOTAL_SENS);
   sens.y = fpt_clamp(sens.y, 0, MACCEL_MAX_TOTAL_SENS);
   dbg("scale x                    %s", fptoa(sens.x));

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Standalone core helper for Custom Curve presets and maccel LUT mode 5.
+"""Standalone core helper for Custom Curve presets and maccel LUT modes 5/6.
 
 This module implements the core pieces needed to run Custom Curve profiles
-on Linux with the existing maccel look-up-table (mode 5), without porting
-non-core desktop-application features:
+on Linux with maccel's look-up tables (mode 5 single table, mode 6 separate
+horizontal/vertical tables), without porting non-core desktop-application
+features:
 
 * exact parsing of official Custom Curve 4 ``.cc4`` JSON profiles;
 * parsing/conversion of legacy Custom Curve 3 ``.ccurve`` files matching the
@@ -11,7 +12,8 @@ non-core desktop-application features:
 * the exact weighted cubic B-spline evaluator and endpoint slopes used by
   Custom Curve 4;
 * generation of driver-compatible LUTs (<=128 points, X spacing >= 0.0001,
-  Y clamped to [0.01, 64], 9-decimal output that always contains a dot);
+  Y clamped to [0.01, 64], 9-decimal output that always contains a dot),
+  including separate H/V tables and the Independent/Euclidean input metric;
 * an exact simulation of the driver's fixed-point LUT preparation/evaluation;
 * optional SVG plotting;
 * sysfs apply/persist helpers that also update the maccel reset scripts in
@@ -788,14 +790,12 @@ def profile_yx_ratio(profile: Profile) -> tuple[Optional[float], Optional[str]]:
 
 def profile_unsupported_reasons(profile: Profile) -> list[str]:
     reasons: list[str] = []
-    if profile.input_speed_metric != "Euclidean":
-        reasons.append(
-            f"InputSpeedMetric={profile.input_speed_metric} (driver mode 5 uses Euclidean speed magnitude)"
-        )
+    if profile.input_speed_metric not in ("Euclidean", "Independent"):
+        reasons.append(f"InputSpeedMetric={profile.input_speed_metric} is not supported")
     if profile.bias_enabled or abs(profile.bias_mode) > 0.0:
         reasons.append(f"BiasMode={profile.bias_mode:g} / directional bias is active")
     if abs(profile.hand_accel_scale) > 0.0:
-        reasons.append(f"HandAccelScale={profile.hand_accel_scale:g} (hand-acceleration modulation not in mode 5)")
+        reasons.append(f"HandAccelScale={profile.hand_accel_scale:g} (hand-acceleration modulation not in modes 5/6)")
     if abs(profile.input_smoothing_ms) > 0.0:
         reasons.append(f"InputSmoothingTimeMs={profile.input_smoothing_ms:g}")
     if abs(profile.output_smoothing_ms) > 0.0:
@@ -810,12 +810,33 @@ def profile_unsupported_reasons(profile: Profile) -> list[str]:
         reasons.append("axis inversion enabled")
     if profile.dimension_unsupported:
         reasons.append("Dimension shape/target modifies output")
-    _, ratio_error = profile_yx_ratio(profile)
-    if ratio_error:
-        reasons.append(ratio_error)
     if math.isnan(profile.x_curve.custom_left_slope) or math.isnan(profile.x_curve.custom_right_slope):
         reasons.append("curve slope is undefined (NaN)")
+    if profile.y_curve is not None and (
+        math.isnan(profile.y_curve.custom_left_slope)
+        or math.isnan(profile.y_curve.custom_right_slope)
+    ):
+        reasons.append("vertical curve slope is undefined (NaN)")
     return reasons
+
+
+def profile_lut_mode(profile: Profile) -> tuple[Optional[int], list[str], float, str]:
+    """Choose mode 5 (single LUT) or mode 6 (H/V LUTs).
+
+    Returns (mode, unsupported_reasons, yx_ratio_for_mode5, metric_name).
+    """
+    reasons = profile_unsupported_reasons(profile)
+    metric = "independent" if profile.input_speed_metric == "Independent" else "euclidean"
+    if reasons:
+        return None, reasons, 1.0, metric
+    if profile.y_curve is not None:
+        factor = curve_scale_factor(profile.x_curve, profile.y_curve)
+        if metric == "euclidean" and factor is not None and 0.01 <= factor <= 16.0:
+            return 5, [], factor, metric
+        return 6, [], 1.0, metric
+    if metric == "euclidean":
+        return 5, [], 1.0, metric
+    return 6, [], 1.0, metric
 
 
 def profile_notes(profile: Profile) -> list[str]:
@@ -832,8 +853,13 @@ def profile_notes(profile: Profile) -> list[str]:
         notes.append(
             "UseMouseDpi=false: curve X is counts/ms; LUT X = curve X * 1000 / input-dpi"
         )
-    ratio, err = profile_yx_ratio(profile)
-    if ratio is not None and abs(ratio - 1.0) > 1e-15:
+    mode, reasons, ratio, metric = profile_lut_mode(profile)
+    if mode == 6:
+        notes.append(
+            f"Mode 6 H/V LUT: SPEED_METRIC={metric}; horizontal curve from XCurve, "
+            "vertical curve from YCurve (or same as X when YCurve is absent)"
+        )
+    elif mode == 5 and abs(ratio - 1.0) > 1e-15:
         notes.append(f"Y curve is X curve scaled by {ratio:g}; apply driver yx-ratio={ratio:g}")
     return notes
 
@@ -898,26 +924,28 @@ def load_profile(arg: str) -> tuple[Profile, Optional[dict]]:
 # Mode 5 target construction and LUT generation
 # ---------------------------------------------------------------------------
 
-def build_target_breakpoints(profile: Profile, dpi: float) -> tuple[list[tuple[float, float]], CurveModel]:
-    """Build the exact clamped mode-5 target as breakpoints in LUT-X space."""
-    model = CurveModel(profile.x_curve)
-    if profile.x_curve.custom_left_slope is not None and (
-        math.isnan(profile.x_curve.custom_left_slope)
-        or math.isnan(profile.x_curve.custom_right_slope)
-    ):
-        raise ValueError("curve has NaN endpoint slope")
+def build_target_breakpoints_for_curve(
+    curve_spec: CurveSpec, use_mouse_dpi: bool, dpi: float
+) -> tuple[list[tuple[float, float]], CurveModel]:
+    """Build the exact clamped target as breakpoints in LUT-X space."""
+    model = CurveModel(curve_spec)
     if math.isnan(model.left_slope) or math.isnan(model.right_slope):
         raise ValueError("curve endpoint slope is NaN (undefined trailing segment)")
     sx = model.sample_x
     for i in range(1, len(sx)):
         if sx[i] < sx[i - 1] - 1e-12:
-            raise ValueError("curve sample X is non-monotonic; cannot generate a mode-5 LUT")
+            raise ValueError("curve sample X is non-monotonic; cannot generate a LUT")
         if abs(sx[i] - sx[i - 1]) < 1e-15:
             raise ValueError(
                 "curve has a vertical jump in its 512-sample representation; "
-                "mode 5 LUT cannot represent it with X spacing >= 0.0001"
+                "LUT cannot represent it with X spacing >= 0.0001"
             )
-    xs = profile.xscale(dpi)
+    if use_mouse_dpi:
+        xs = 1.0
+    else:
+        if not math.isfinite(dpi) or dpi <= 0.0:
+            raise ValueError(f"DPI must be a positive finite number, got {dpi!r}")
+        xs = 1000.0 / dpi
 
     def raw_y_at_lut_x(xl: float) -> float:
         return model.get_y_raw(xl / xs)
@@ -958,6 +986,10 @@ def build_target_breakpoints(profile: Profile, dpi: float) -> tuple[list[tuple[f
         else:
             merged.append((x, y))
     return merged, model
+
+
+def build_target_breakpoints(profile: Profile, dpi: float) -> tuple[list[tuple[float, float]], CurveModel]:
+    return build_target_breakpoints_for_curve(profile.x_curve, profile.use_mouse_dpi, dpi)
 
 
 def eval_bp(bp: list[tuple[float, float]], x: float) -> float:
@@ -1225,8 +1257,9 @@ class LutResult:
     partial: bool = False
 
 
-def _driver_max_error(
-    profile: Profile,
+def _driver_max_error_for_curve(
+    curve_spec: CurveSpec,
+    use_mouse_dpi: bool,
     dpi: float,
     target_bp: list[tuple[float, float]],
     prepared: list[tuple[int, int]],
@@ -1247,8 +1280,8 @@ def _driver_max_error(
         x1 = prepared[i + 1][0] / float(FIXEDPT_ONE)
         for frac in (0.25, 0.5, 0.75):
             xs.add(x0 + (x1 - x0) * frac)
-    model = CurveModel(profile.x_curve)
-    xscale = profile.xscale(dpi)
+    model = CurveModel(curve_spec)
+    xscale = 1.0 if use_mouse_dpi else 1000.0 / dpi
 
     def target(x: float) -> float:
         y = model.get_y_raw(x / xscale)
@@ -1267,37 +1300,46 @@ def _driver_max_error(
     return best
 
 
-def generate_lut(
+def _driver_max_error(
     profile: Profile,
+    dpi: float,
+    target_bp: list[tuple[float, float]],
+    prepared: list[tuple[int, int]],
+    slopes: list[int],
+) -> tuple[float, float]:
+    return _driver_max_error_for_curve(
+        profile.x_curve, profile.use_mouse_dpi, dpi, target_bp, prepared, slopes
+    )
+
+
+def generate_curve_lut(
+    curve_spec: CurveSpec,
     *,
-    dpi: float = DEFAULT_DPI,
-    max_points: int = MACCEL_LUT_MAX_POINTS,
-    allow_unsupported: bool = False,
+    use_mouse_dpi: bool,
+    dpi: float,
+    max_points: int,
+    profile_name: str,
+    yx_ratio: float = 1.0,
+    notes: Optional[list[str]] = None,
+    unsupported_reasons: Optional[list[str]] = None,
 ) -> LutResult:
     if max_points < 1 or max_points > MACCEL_LUT_MAX_POINTS:
         raise ValueError(f"max_points must be in 1..{MACCEL_LUT_MAX_POINTS}")
-    reasons = profile_unsupported_reasons(profile)
-    if reasons and not allow_unsupported:
-        raise ValueError(
-            "profile is not a velocity-only Euclidean curve usable as a mode-5 LUT: "
-            + "; ".join(reasons)
-            + " (use --allow-unsupported to generate the static X curve anyway)"
-        )
-    ratio, _ = profile_yx_ratio(profile)
-    yx_ratio = ratio if ratio is not None else 1.0
-    bp, _ = build_target_breakpoints(profile, dpi)
+    bp, _ = build_target_breakpoints_for_curve(curve_spec, use_mouse_dpi, dpi)
     selected = _rdp_select_points(bp, max_points)
     if len(selected) > 1:
         selected = _optimize_y_values(selected, bp)
         selected = _optimize_pairs(selected, bp)
     quantized = quantize_lut_points(selected)
     prepared, slopes = driver_prepare([(p["x_raw"], p["y_raw"]) for p in quantized])
-    max_error, max_error_x = _driver_max_error(profile, dpi, bp, prepared, slopes)
+    max_error, max_error_x = _driver_max_error_for_curve(
+        curve_spec, use_mouse_dpi, dpi, bp, prepared, slopes
+    )
     return LutResult(
-        profile_name=profile.name,
+        profile_name=profile_name,
         dpi=float(dpi),
-        use_mouse_dpi=profile.use_mouse_dpi,
-        xscale=profile.xscale(dpi),
+        use_mouse_dpi=use_mouse_dpi,
+        xscale=1.0 if use_mouse_dpi else 1000.0 / float(dpi),
         yx_ratio=yx_ratio,
         points=quantized,
         prepared=prepared,
@@ -1305,9 +1347,137 @@ def generate_lut(
         max_error=max_error,
         max_error_x=max_error_x,
         target_bp=bp,
+        notes=list(notes or []),
+        unsupported_reasons=list(unsupported_reasons or []),
+        partial=bool(unsupported_reasons),
+    )
+
+
+def generate_lut(
+    profile: Profile,
+    *,
+    dpi: float = DEFAULT_DPI,
+    max_points: int = MACCEL_LUT_MAX_POINTS,
+    allow_unsupported: bool = False,
+) -> LutResult:
+    reasons = profile_unsupported_reasons(profile)
+    if reasons and not allow_unsupported:
+        raise ValueError(
+            "profile is not a velocity-only curve usable as a mode-5 LUT: "
+            + "; ".join(reasons)
+            + " (use --allow-unsupported to generate the static X curve anyway)"
+        )
+    ratio, _ = profile_yx_ratio(profile)
+    yx_ratio = ratio if ratio is not None else 1.0
+    return generate_curve_lut(
+        profile.x_curve,
+        use_mouse_dpi=profile.use_mouse_dpi,
+        dpi=dpi,
+        max_points=max_points,
+        profile_name=profile.name,
+        yx_ratio=yx_ratio,
         notes=profile_notes(profile),
         unsupported_reasons=reasons,
+    )
+
+
+@dataclass
+class HvLutResult:
+    profile_name: str
+    dpi: float
+    use_mouse_dpi: bool
+    xscale: float
+    metric: str
+    horizontal: LutResult
+    vertical: LutResult
+    yx_ratio: float
+    max_error: float
+    max_error_x: float
+    notes: list[str]
+    unsupported_reasons: list[str]
+    partial: bool = False
+
+
+def generate_hv_lut(
+    profile: Profile,
+    *,
+    dpi: float = DEFAULT_DPI,
+    max_points: int = MACCEL_LUT_MAX_POINTS,
+    allow_unsupported: bool = False,
+) -> HvLutResult:
+    reasons = profile_unsupported_reasons(profile)
+    if reasons and not allow_unsupported:
+        raise ValueError(
+            "profile is not usable as a mode-6 H/V LUT: "
+            + "; ".join(reasons)
+            + " (use --allow-unsupported to generate the static curves anyway)"
+        )
+    metric = "independent" if profile.input_speed_metric == "Independent" else "euclidean"
+    notes = profile_notes(profile)
+    horizontal = generate_curve_lut(
+        profile.x_curve,
+        use_mouse_dpi=profile.use_mouse_dpi,
+        dpi=dpi,
+        max_points=max_points,
+        profile_name=profile.name,
+        yx_ratio=1.0,
+        notes=notes,
+        unsupported_reasons=reasons,
+    )
+    if profile.y_curve is None:
+        vertical = horizontal
+    else:
+        vertical = generate_curve_lut(
+            profile.y_curve,
+            use_mouse_dpi=profile.use_mouse_dpi,
+            dpi=dpi,
+            max_points=max_points,
+            profile_name=profile.name,
+            yx_ratio=1.0,
+            notes=notes,
+            unsupported_reasons=reasons,
+        )
+    if horizontal.max_error >= vertical.max_error:
+        max_error, max_error_x = horizontal.max_error, horizontal.max_error_x
+    else:
+        max_error, max_error_x = vertical.max_error, vertical.max_error_x
+    return HvLutResult(
+        profile_name=profile.name,
+        dpi=float(dpi),
+        use_mouse_dpi=profile.use_mouse_dpi,
+        xscale=1.0 if profile.use_mouse_dpi else 1000.0 / float(dpi),
+        metric=metric,
+        horizontal=horizontal,
+        vertical=vertical,
+        yx_ratio=1.0,
+        max_error=max_error,
+        max_error_x=max_error_x,
+        notes=notes,
+        unsupported_reasons=reasons,
         partial=bool(reasons),
+    )
+
+
+def generate_profile_lut(
+    profile: Profile,
+    *,
+    dpi: float = DEFAULT_DPI,
+    max_points: int = MACCEL_LUT_MAX_POINTS,
+    allow_unsupported: bool = False,
+):
+    mode, reasons, _ratio, _metric = profile_lut_mode(profile)
+    if mode == 6:
+        return generate_hv_lut(
+            profile, dpi=dpi, max_points=max_points, allow_unsupported=allow_unsupported
+        )
+    if reasons and not allow_unsupported:
+        raise ValueError(
+            "profile is not usable as a mode-5/6 LUT: "
+            + "; ".join(reasons)
+            + " (use --allow-unsupported to generate the static curves anyway)"
+        )
+    return generate_lut(
+        profile, dpi=dpi, max_points=max_points, allow_unsupported=allow_unsupported
     )
 
 
@@ -1379,9 +1549,77 @@ def parse_lut_text(text: str) -> tuple[list[int], list[int]]:
     return x_raw, y_raw
 
 
+def hv_lut_text(
+    profile: Profile,
+    result: HvLutResult,
+    *,
+    source_label: Optional[str] = None,
+    sha256: Optional[str] = None,
+) -> str:
+    h = result.horizontal
+    v = result.vertical
+    lines = [
+        f"# Custom Curve profile: {profile.name}",
+        "# Mode: 6 (hv_lut) — separate horizontal/vertical LUTs",
+        f"# SPEED_METRIC={result.metric}",
+    ]
+    if source_label:
+        lines.append(f"# Source: {source_label}" + (f" (sha256 {sha256})" if sha256 else ""))
+    lines.append("# Generated by presets/maccel_curve.py (exact CC4/legacy curve evaluator)")
+    if result.use_mouse_dpi:
+        lines.append(
+            "# UseMouseDpi=true: X is inches/s == maccel normalized speed (counts/ms @1000 DPI); DPI-independent"
+        )
+        lines.append(f"# DPI={result.dpi:g} (informational; not applied to X for this profile)")
+    else:
+        lines.append(
+            f"# UseMouseDpi=false: X is counts/ms; LUT X = curve X * 1000/DPI; static table assumes DPI={result.dpi:g}"
+        )
+    lines.append(
+        f"# Horizontal curve: points={len(h.points)} max error={h.max_error:.9g} at X={h.max_error_x:.9g}"
+    )
+    lines.append(
+        f"# Vertical curve:   points={len(v.points)} max error={v.max_error:.9g} at X={v.max_error_x:.9g}"
+    )
+    if result.partial:
+        lines.append("# WARNING: generated with --allow-unsupported; ignored features: " + "; ".join(result.unsupported_reasons))
+    for note in result.notes:
+        lines.append(f"# Note: {note}")
+    lines.append("X=" + ",".join(p["x_text"] for p in h.points))
+    lines.append("Y=" + ",".join(p["y_text"] for p in h.points))
+    lines.append("VX=" + ",".join(p["x_text"] for p in v.points))
+    lines.append("VY=" + ",".join(p["y_text"] for p in v.points))
+    lines.append(f"METRIC={result.metric}")
+    return "\n".join(lines) + "\n"
+
+
+def parse_hv_lut_text(text: str) -> dict:
+    values = {}
+    for line in text.splitlines():
+        line = line.strip()
+        for key in ("X", "Y", "VX", "VY"):
+            if line.startswith(key + "="):
+                raw = parse_fpt_list(line[len(key) + 1 :])
+                if key in ("X", "VX"):
+                    raw = [min(max(v, 0), MACCEL_LUT_MAX_X_RAW) for v in raw]
+                else:
+                    raw = [
+                        min(max(v, MACCEL_LUT_MIN_Y_RAW), MACCEL_LUT_MAX_Y_RAW)
+                        for v in raw
+                    ]
+                values[key] = raw
+        if line.startswith("METRIC="):
+            values["metric"] = line.split("=", 1)[1].strip().lower()
+    for key in ("X", "Y", "VX", "VY", "metric"):
+        if key not in values:
+            raise ValueError(f"H/V LUT text missing {key}")
+    if len(values["X"]) != len(values["Y"]) or len(values["VX"]) != len(values["VY"]):
+        raise ValueError("H/V LUT X/Y line lengths differ")
+    return values
+
+
 def profile_short_info(profile: Profile) -> dict:
-    reasons = profile_unsupported_reasons(profile)
-    ratio, _ = profile_yx_ratio(profile)
+    mode, reasons, ratio, metric = profile_lut_mode(profile)
     return {
         "name": profile.name,
         "source_kind": profile.source_kind,
@@ -1405,8 +1643,10 @@ def profile_short_info(profile: Profile) -> dict:
         "legacy_ratio": profile.legacy_ratio,
         "legacy_settings_lines": profile.legacy_settings_lines,
         "has_y_curve": profile.y_curve is not None,
-        "yx_ratio": ratio,
-        "lut_supported": not reasons,
+        "lut_mode": mode,
+        "speed_metric": metric,
+        "yx_ratio": ratio if mode == 5 else 1.0,
+        "lut_supported": mode is not None,
         "unsupported_reasons": reasons,
         "notes": profile_notes(profile),
         "x_points": [
@@ -1418,10 +1658,23 @@ def profile_short_info(profile: Profile) -> dict:
             }
             for p in profile.x_curve.points
         ],
+        "y_points": [
+            {
+                "x": p.x,
+                "y": p.y,
+                "weight": p.weight,
+                "edge": p.edge,
+            }
+            for p in (profile.y_curve.points if profile.y_curve is not None else [])
+        ],
         "x_left_slope_mode": profile.x_curve.left_slope_mode,
         "x_custom_left_slope": profile.x_curve.custom_left_slope,
         "x_right_slope_mode": profile.x_curve.right_slope_mode,
         "x_custom_right_slope": profile.x_curve.custom_right_slope,
+        "y_left_slope_mode": profile.y_curve.left_slope_mode if profile.y_curve else None,
+        "y_custom_left_slope": profile.y_curve.custom_left_slope if profile.y_curve else None,
+        "y_right_slope_mode": profile.y_curve.right_slope_mode if profile.y_curve else None,
+        "y_custom_right_slope": profile.y_curve.custom_right_slope if profile.y_curve else None,
     }
 
 
@@ -1480,7 +1733,7 @@ def make_svg_plot(
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
         '<rect width="100%" height="100%" fill="#111827"/>',
-        f'<text x="{width/2:.1f}" y="28" fill="#f9fafb" font-family="sans-serif" font-size="18" text-anchor="middle">{profile.name} — maccel mode 5 LUT</text>',
+        f'<text x="{width/2:.1f}" y="28" fill="#f9fafb" font-family="sans-serif" font-size="18" text-anchor="middle">{profile.name} — maccel LUT</text>',
     ]
     for i in range(6):
         x = left + plot_w * i / 5
@@ -1611,6 +1864,81 @@ def apply_lut_result(
     }
 
 
+def apply_hv_lut_result(
+    profile: Profile,
+    result: HvLutResult,
+    *,
+    sysfs_dir: Path = DEFAULT_SYSFS_DIR,
+    reset_dir: Path = DEFAULT_RESET_DIR,
+    input_dpi_raw: Optional[int] = None,
+    sens_mult_arg: Optional[str] = None,
+    yx_ratio_arg: Optional[str] = None,
+    write_reset_scripts: bool = True,
+    dry_run: bool = False,
+) -> dict:
+    if sens_mult_arg is not None:
+        sens_raw = parse_fpt_token(sens_mult_arg)
+        sens_desc = "SENS_MULT override"
+    else:
+        if input_dpi_raw is not None:
+            sens_raw = (input_dpi_raw + 500) // 1000
+        else:
+            sens_raw = int(round((result.dpi / 1000.0) * FIXEDPT_ONE))
+        sens_desc = "exact Custom Curve scaling (input-dpi/1000)"
+    if yx_ratio_arg is not None:
+        yx_raw = parse_fpt_token(yx_ratio_arg)
+    else:
+        yx_raw = parse_fpt_token(format_decimal9(result.yx_ratio))
+
+    hx = ",".join(str(p["x_raw"]) for p in result.horizontal.points)
+    hy = ",".join(str(p["y_raw"]) for p in result.horizontal.points)
+    vx = ",".join(str(p["x_raw"]) for p in result.vertical.points)
+    vy = ",".join(str(p["y_raw"]) for p in result.vertical.points)
+    metric_raw = "0" if result.metric == "independent" else "1"
+
+    prev = {
+        "MODE": read_raw_param(sysfs_dir, "MODE"),
+        "SENS_MULT": read_raw_param(sysfs_dir, "SENS_MULT"),
+        "YX_RATIO": read_raw_param(sysfs_dir, "YX_RATIO"),
+        "INPUT_DPI": read_raw_param(sysfs_dir, "INPUT_DPI"),
+        "SPEED_METRIC": read_raw_param(sysfs_dir, "SPEED_METRIC"),
+        "LUT_X": read_lut_param_raw(sysfs_dir, "LUT_X"),
+        "LUT_Y": read_lut_param_raw(sysfs_dir, "LUT_Y"),
+        "LUT_VX": read_lut_param_raw(sysfs_dir, "LUT_VX"),
+        "LUT_VY": read_lut_param_raw(sysfs_dir, "LUT_VY"),
+    }
+
+    writes = [
+        ("LUT_X", hx, True),
+        ("LUT_Y", hy, True),
+        ("LUT_VX", vx, True),
+        ("LUT_VY", vy, True),
+        ("SPEED_METRIC", metric_raw, False),
+        ("MODE", "6", False),
+        ("SENS_MULT", str(sens_raw), False),
+        ("YX_RATIO", str(yx_raw), False),
+    ]
+    if not dry_run:
+        for name, value, _quote in writes:
+            (sysfs_dir / name).write_text(value, encoding="utf-8")
+        if write_reset_scripts:
+            for name, value, quote in writes:
+                write_reset_script(reset_dir, name, value, quote=quote)
+
+    return {
+        "profile": profile,
+        "result": result,
+        "writes": writes,
+        "previous": prev,
+        "sens_raw": sens_raw,
+        "sens_desc": sens_desc,
+        "yx_raw": yx_raw,
+        "input_dpi_raw": input_dpi_raw,
+        "sens_text": decimal_string_from_fixed_raw(sens_raw),
+        "yx_text": decimal_string_from_fixed_raw(yx_raw),
+    }
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -1656,21 +1984,41 @@ def _print_profile_show(profile: Profile, dpi: float, json_mode: bool = False) -
         f"right={profile.x_curve.right_slope_mode}({profile.x_curve.custom_right_slope:g})"
     )
     if profile.y_curve is not None:
-        print(f"Y curve present: {len(profile.y_curve.points)} control points")
-    ratio, err = profile_yx_ratio(profile)
-    print(f"Driver yx-ratio needed: {ratio if ratio is not None else 'N/A'}")
-    print(f"LUT mode 5 supported: {'yes' if not info['unsupported_reasons'] else 'no'}")
-    for reason in info["unsupported_reasons"]:
+        print("Y curve control points (stored):")
+        for p in profile.y_curve.points:
+            edge = " edge" if p.edge else ""
+            print(f"  x={p.x:g} y={p.y:g} weight={p.weight:g}{edge}")
+        print(
+            "Y slopes: "
+            f"left={profile.y_curve.left_slope_mode}({profile.y_curve.custom_left_slope:g}) "
+            f"right={profile.y_curve.right_slope_mode}({profile.y_curve.custom_right_slope:g})"
+        )
+    mode, reasons, ratio, metric = profile_lut_mode(profile)
+    print(f"LUT mode: {mode if mode is not None else 'unsupported'}"
+          + (f" ({'hv_lut' if mode == 6 else 'lut'})" if mode is not None else ""))
+    if mode == 5:
+        print(f"Driver yx-ratio needed: {ratio:g}")
+    elif mode == 6:
+        print(f"Mode 6 SPEED_METRIC: {metric}")
+    print(f"LUT supported: {'yes' if mode is not None else 'no'}")
+    for reason in reasons:
         print(f"  unsupported: {reason}")
     for note in info["notes"]:
         print(f"  note: {note}")
-    if not info["unsupported_reasons"]:
+    if mode is not None:
         try:
-            result = generate_lut(profile, dpi=dpi)
-            print(
-                f"LUT at DPI={dpi:g}: {len(result.points)} points, "
-                f"max error={result.max_error:.9g} at X={result.max_error_x:.9g}"
-            )
+            result = generate_profile_lut(profile, dpi=dpi)
+            if isinstance(result, HvLutResult):
+                print(
+                    f"H/V LUT at DPI={dpi:g}: metric={result.metric}, "
+                    f"H={len(result.horizontal.points)} points (max error {result.horizontal.max_error:.9g}), "
+                    f"V={len(result.vertical.points)} points (max error {result.vertical.max_error:.9g})"
+                )
+            else:
+                print(
+                    f"LUT at DPI={dpi:g}: {len(result.points)} points, "
+                    f"max error={result.max_error:.9g} at X={result.max_error_x:.9g}"
+                )
         except Exception as exc:  # keep show useful even for malformed targets
             print(f"LUT generation failed: {exc}")
 
@@ -1683,8 +2031,8 @@ def cmd_list(args: argparse.Namespace) -> int:
             (OFFICIAL_DIR / entry["file"]).read_text(encoding="utf-8-sig"),
             str(OFFICIAL_DIR / entry["file"]),
         )
-        reasons = profile_unsupported_reasons(profile)
-        rows.append((entry, profile, reasons))
+        mode, reasons, _ratio, metric = profile_lut_mode(profile)
+        rows.append((entry, profile, mode, reasons, metric))
     if args.json:
         print(
             json.dumps(
@@ -1694,26 +2042,33 @@ def cmd_list(args: argparse.Namespace) -> int:
                         "slug": e["slug"],
                         "name": e["name"],
                         "file": str(OFFICIAL_DIR / e["file"]),
-                        "lut_supported": not r,
+                        "lut_supported": mode is not None,
+                        "lut_mode": mode,
+                        "speed_metric": metric,
                         "unsupported_reasons": r,
                         "use_mouse_dpi": p.use_mouse_dpi,
                         "use_fixed_timing": p.use_fixed_timing,
                         "xscale_dpi_dependent": not p.use_mouse_dpi,
                         "static_lut": str(HERE / f"{e['slug']}.lut")
                         if (HERE / f"{e['slug']}.lut").exists()
-                        else None,
+                        else (
+                            str(HERE / f"{e['slug']}.hv")
+                            if (HERE / f"{e['slug']}.hv").exists()
+                            else None
+                        ),
                     }
-                    for e, p, r in rows
+                    for e, p, mode, r, metric in rows
                 ],
                 indent=2,
             )
         )
         return 0
-    print(f"{'ID':>2}  {'Slug':39}  {'DPI-dep':7}  {'LUT':3}  Name")
-    for e, p, r in rows:
-        status = "yes" if not r else "no"
+    print(f"{'ID':>2}  {'Slug':39}  {'DPI-dep':7}  {'Mode':4}  {'LUT':3}  Name")
+    for e, p, mode, r, metric in rows:
+        status = "yes" if mode is not None else "no"
         dpi_col = "no" if p.use_mouse_dpi else "yes"
-        print(f"{e['id']:>2}  {e['slug']:39}  {dpi_col:7}  {status:3}  {e['name']}")
+        mode_col = str(mode) if mode is not None else "-"
+        print(f"{e['id']:>2}  {e['slug']:39}  {dpi_col:7}  {mode_col:4}  {status:3}  {e['name']}")
         if r:
             print(f"    unsupported: {'; '.join(r)}")
     return 0
@@ -1785,20 +2140,51 @@ def _result_json(profile: Profile, result: LutResult) -> dict:
     }
 
 
+def _hv_result_json(profile: Profile, result: HvLutResult) -> dict:
+    return {
+        "profile": profile_short_info(profile),
+        "mode": 6,
+        "metric": result.metric,
+        "dpi": result.dpi,
+        "use_mouse_dpi": result.use_mouse_dpi,
+        "xscale": result.xscale,
+        "yx_ratio": result.yx_ratio,
+        "max_points": MACCEL_LUT_MAX_POINTS,
+        "horizontal": _result_json(profile, result.horizontal),
+        "vertical": _result_json(profile, result.vertical),
+        "max_error": result.max_error,
+        "max_error_x": result.max_error_x,
+        "notes": result.notes,
+        "unsupported_reasons": result.unsupported_reasons,
+        "partial": result.partial,
+    }
+
+
 def cmd_generate(args: argparse.Namespace) -> int:
     profile, entry = load_profile(args.preset)
-    result = generate_lut(
+    result = generate_profile_lut(
         profile,
         dpi=args.dpi,
         max_points=args.max_points,
         allow_unsupported=args.allow_unsupported,
     )
     if args.format == "json":
-        text = json.dumps(_result_json(profile, result), indent=2) + "\n"
+        if isinstance(result, HvLutResult):
+            text = json.dumps(_hv_result_json(profile, result), indent=2) + "\n"
+        else:
+            text = json.dumps(_result_json(profile, result), indent=2) + "\n"
     elif args.format == "raw":
-        x = ",".join(str(p["x_raw"]) for p in result.points)
-        y = ",".join(str(p["y_raw"]) for p in result.points)
-        text = f"X={x}\nY={y}\n"
+        if isinstance(result, HvLutResult):
+            hx = ",".join(str(p["x_raw"]) for p in result.horizontal.points)
+            hy = ",".join(str(p["y_raw"]) for p in result.horizontal.points)
+            vx = ",".join(str(p["x_raw"]) for p in result.vertical.points)
+            vy = ",".join(str(p["y_raw"]) for p in result.vertical.points)
+            metric = "0" if result.metric == "independent" else "1"
+            text = f"X={hx}\nY={hy}\nVX={vx}\nVY={vy}\nMETRIC={metric}\n"
+        else:
+            x = ",".join(str(p["x_raw"]) for p in result.points)
+            y = ",".join(str(p["y_raw"]) for p in result.points)
+            text = f"X={x}\nY={y}\n"
     else:
         source_label = None
         sha = None
@@ -1809,10 +2195,12 @@ def cmd_generate(args: argparse.Namespace) -> int:
             except OSError:
                 sha = None
         elif entry:
-            src = OFFICIAL_DIR / entry["file"]
             source_label = str(Path("presets/official") / entry["file"])
             sha = entry.get("sha256")
-        text = lut_text(profile, result, source_label=source_label, sha256=sha)
+        if isinstance(result, HvLutResult):
+            text = hv_lut_text(profile, result, source_label=source_label, sha256=sha)
+        else:
+            text = lut_text(profile, result, source_label=source_label, sha256=sha)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")
     else:
@@ -1838,12 +2226,65 @@ def cmd_apply(args: argparse.Namespace) -> int:
     sysfs_dir = Path(args.sysfs_dir)
     reset_dir = Path(args.reset_dir)
     dpi, dpi_raw = _resolve_dpi_for_apply(args, sysfs_dir)
-    result = generate_lut(
+    result = generate_profile_lut(
         profile,
         dpi=dpi,
         max_points=args.max_points,
         allow_unsupported=args.allow_unsupported,
     )
+    if isinstance(result, HvLutResult):
+        info = apply_hv_lut_result(
+            profile,
+            result,
+            sysfs_dir=sysfs_dir,
+            reset_dir=reset_dir,
+            input_dpi_raw=dpi_raw,
+            sens_mult_arg=args.sens_mult,
+            yx_ratio_arg=args.yx_ratio,
+            write_reset_scripts=not args.no_reset_scripts,
+            dry_run=args.dry_run,
+        )
+        prev = info["previous"]
+        mode_raw = 6 if args.dry_run else read_raw_param(sysfs_dir, "MODE")
+        print(f"{'Would apply' if args.dry_run else 'Applied'} preset: {profile.name}"
+              + (f" ({profile.preset_slug})" if profile.preset_slug else ""))
+        print(f"  input-dpi={dpi:g}  sens-mult={info['sens_text']} ({info['sens_desc']})")
+        print(f"  yx-ratio={info['yx_text']}")
+        print(f"  SPEED_METRIC={result.metric}")
+        print(
+            f"  H LUT points={len(result.horizontal.points)} max error={result.horizontal.max_error:.9g}; "
+            f"V LUT points={len(result.vertical.points)} max error={result.vertical.max_error:.9g}"
+        )
+        print(f"  MODE={mode_raw if mode_raw is not None else 6} (hv_lut)")
+        if result.unsupported_reasons:
+            print("  WARNING: ignored unsupported features: " + "; ".join(result.unsupported_reasons))
+        for note in result.notes:
+            print(f"  note: {note}")
+        if args.dry_run:
+            return 0
+        print("Stop testing / back to daily profile:")
+        restore = []
+        if prev.get("LUT_X") is not None or prev.get("LUT_Y") is not None:
+            restore.append('maccel set lut-x ""')
+            restore.append('maccel set lut-y ""')
+        if prev.get("LUT_VX") is not None or prev.get("LUT_VY") is not None:
+            restore.append('maccel set lut-vx ""')
+            restore.append('maccel set lut-vy ""')
+        if prev.get("SPEED_METRIC") is not None:
+            restore.append("maccel set speed-metric 1")
+        restore.append("maccel set mode linear")
+        if prev.get("SENS_MULT") is not None:
+            restore.append(
+                f"maccel set param sens-mult {decimal_string_from_fixed_raw(prev['SENS_MULT'])}"
+            )
+        else:
+            restore.append("maccel set param sens-mult <daily-value>")
+        if prev.get("YX_RATIO") is not None:
+            restore.append(
+                f"maccel set param yx-ratio {decimal_string_from_fixed_raw(prev['YX_RATIO'])}"
+            )
+        print("  " + "; ".join(restore))
+        return 0
     info = apply_lut_result(
         profile,
         result,
@@ -1891,20 +2332,28 @@ def cmd_apply(args: argparse.Namespace) -> int:
 
 def cmd_plot(args: argparse.Namespace) -> int:
     profile, _ = load_profile(args.preset)
-    result = generate_lut(
+    result = generate_profile_lut(
         profile,
         dpi=args.dpi,
         max_points=args.max_points,
         allow_unsupported=args.allow_unsupported,
     )
-    make_svg_plot(profile, result, Path(args.out), xmax=args.xmax)
-    print(f"Wrote {args.out} ({len(result.points)} LUT points, max error {result.max_error:.6g})")
+    if isinstance(result, HvLutResult):
+        plot_result = result.horizontal
+        print(
+            f"Wrote {args.out} (mode 6 H/V: H {len(result.horizontal.points)} points, "
+            f"V {len(result.vertical.points)} points, max error {result.max_error:.6g})"
+        )
+    else:
+        plot_result = result
+        print(f"Wrote {args.out} ({len(result.points)} LUT points, max error {result.max_error:.6g})")
+    make_svg_plot(profile, plot_result, Path(args.out), xmax=args.xmax)
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Custom Curve .cc4/.ccurve evaluator and maccel mode-5 LUT helper",
+        description="Custom Curve .cc4/.ccurve evaluator and maccel mode-5/6 LUT helper",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
@@ -1937,7 +2386,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_eval)
 
-    p = sub.add_parser("generate", help="generate a mode-5 LUT for a profile")
+    p = sub.add_parser("generate", help="generate a mode-5 or mode-6 LUT for a profile")
     p.add_argument("preset", help="preset id/slug/name or .cc4/.ccurve file")
     p.add_argument("--dpi", type=float, default=DEFAULT_DPI, help="DPI for UseMouseDpi=false profiles (default 1600)")
     p.add_argument("--max-points", type=int, default=MACCEL_LUT_MAX_POINTS)

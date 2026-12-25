@@ -1,6 +1,7 @@
 #ifndef _PARAM_H_
 #define _PARAM_H_
 
+#include "accel/hv_lut.h"
 #include "accel/lut.h"
 #include "accel/mode.h"
 #include "fixedptc.h"
@@ -306,6 +307,83 @@ MODULE_PARM_DESC(LUT_Y,
                  "Look-up table sensitivity multipliers, one per LUT_X entry, "
                  "comma separated fixed-point values or decimals.");
 
+/* For H/V Look-up Table Mode (mode 6) */
+
+static int maccel_lut_vx_set(const char *val, const struct kernel_param *kp) {
+  (void)kp;
+  return set_lut_table(val, LUT_VX_TABLE, &LUT_VX_COUNT);
+}
+
+static int maccel_lut_vx_get(char *buffer, const struct kernel_param *kp) {
+  (void)kp;
+  return get_lut_table(buffer, LUT_VX_TABLE, READ_ONCE(LUT_VX_COUNT));
+}
+
+static int maccel_lut_vy_set(const char *val, const struct kernel_param *kp) {
+  (void)kp;
+  return set_lut_table(val, LUT_VY_TABLE, &LUT_VY_COUNT);
+}
+
+static int maccel_lut_vy_get(char *buffer, const struct kernel_param *kp) {
+  (void)kp;
+  return get_lut_table(buffer, LUT_VY_TABLE, READ_ONCE(LUT_VY_COUNT));
+}
+
+static const struct kernel_param_ops maccel_lut_vx_ops = {
+    .set = maccel_lut_vx_set,
+    .get = maccel_lut_vx_get,
+};
+static const struct kernel_param_ops maccel_lut_vy_ops = {
+    .set = maccel_lut_vy_set,
+    .get = maccel_lut_vy_get,
+};
+
+module_param_cb(LUT_VX, &maccel_lut_vx_ops, NULL, RW_USER_GROUP);
+MODULE_PARM_DESC(LUT_VX,
+                 "Vertical look-up table input speeds for mode 6 (counts/ms "
+                 "at 1000 DPI), comma separated fixed-point values or "
+                 "decimals (up to 128).");
+module_param_cb(LUT_VY, &maccel_lut_vy_ops, NULL, RW_USER_GROUP);
+MODULE_PARM_DESC(LUT_VY,
+                 "Vertical look-up table sensitivity multipliers for mode 6, "
+                 "one per LUT_VX entry, comma separated fixed-point values or "
+                 "decimals.");
+
+static int maccel_speed_metric_set(const char *val,
+                                   const struct kernel_param *kp) {
+  unsigned int metric;
+  const int error = kstrtouint(val, 0, &metric);
+
+  if (error)
+    return error;
+  if (metric > SPEED_METRIC_MAX)
+    return -EINVAL;
+
+  mutex_lock(&maccel_param_lock);
+  WRITE_ONCE(*(unsigned char *)kp->arg, (unsigned char)metric);
+  refresh_cached_args();
+  mutex_unlock(&maccel_param_lock);
+  return 0;
+}
+
+static int maccel_speed_metric_get(char *buffer,
+                                   const struct kernel_param *kp) {
+  return sysfs_emit(buffer, "%u\n",
+                    (unsigned int)READ_ONCE(*(unsigned char *)kp->arg));
+}
+
+static const struct kernel_param_ops maccel_speed_metric_ops = {
+    .set = maccel_speed_metric_set,
+    .get = maccel_speed_metric_get,
+};
+
+static unsigned char PARAM_SPEED_METRIC = SPEED_METRIC_EUCLIDEAN;
+module_param_cb(SPEED_METRIC, &maccel_speed_metric_ops, &PARAM_SPEED_METRIC,
+                RW_USER_GROUP);
+MODULE_PARM_DESC(SPEED_METRIC,
+                 "Mode 6 input speed metric: 0 = Independent, 1 = Euclidean, "
+                 "2 = Max component.");
+
 /* Flags */
 static int maccel_mode_set(const char *val, const struct kernel_param *kp) {
   unsigned int mode;
@@ -313,7 +391,7 @@ static int maccel_mode_set(const char *val, const struct kernel_param *kp) {
 
   if (error)
     return error;
-  if (mode > lut)
+  if (mode > hv_lut)
     return -EINVAL;
 
   mutex_lock(&maccel_param_lock);

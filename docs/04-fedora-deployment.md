@@ -55,13 +55,13 @@ one.
 target host, so this adapts to the CPU (Zen 2 here). `AUTOINSTALL=yes`
 rebuilds for new kernels automatically.
 
-## CLI versions — read this before configuring modes 4 / 5
+## CLI versions — read this before configuring modes 4 / 5 / 6
 
-| CLI | Mode gain / LUT? | Notes |
+| CLI | Mode gain / LUT / H-V? | Notes |
 | --- | --- | --- |
-| Upstream 0.6.0 (only if `MACCEL_CLI_REF=main` or a manual upstream build) | **No / No** — `set mode` rejects `synchronous-gain` and `lut`; `set param` has no `sync-gain-*` or `lut-x/y` names; mode 4/5 sysfs writes still work at driver level | Backup kept at `/usr/local/bin/maccel-0.6.0.bak` |
-| Stock PR #119-built 0.7.0 (`/usr/local/bin/maccel-0.7.0-stock.bak`) | **Gain yes / LUT no** — `set mode synchronous-gain`, `set all synchronous-gain`, `sync-gain-*` params, TUI gain screen; no `lut` mode or `LUT_X`/`LUT_Y` params | Gain works; for mode 5 use sysfs (its `maccel get mode` misreports MODE=5 as Linear) |
-| **Local patched 0.7.0 (currently installed `/usr/bin/maccel`)** | **Gain yes / LUT yes** — adds `set mode lut`, `set/get lut-x`, `set/get lut-y`, `set all lut` hint, LUT TUI tab; writes LUT_X/Y/MODE reset scripts | Built by `fedora/install.sh --with-cli`: copies this repo's driver headers + applies `patches/01-cli-lut.patch`. Verified live with modes 0–5; `maccel get mode` shows "Look-up Table" |
+| Upstream 0.6.0 (only if `MACCEL_CLI_REF=main` or a manual upstream build) | **No / No / No** — `set mode` rejects `synchronous-gain`, `lut`, `hv-lut`; `set param` has no `sync-gain-*` or LUT names; mode 4/5/6 sysfs writes still work at driver level | Backup kept at `/usr/local/bin/maccel-0.6.0.bak` |
+| Stock PR #119-built 0.7.0 (`/usr/local/bin/maccel-0.7.0-stock.bak`) | **Gain yes / LUT no / H-V no** — `set mode synchronous-gain`, `set all synchronous-gain`, `sync-gain-*` params, TUI gain screen; no `lut`/`hv-lut` modes or `LUT_*`/`SPEED_METRIC` params | Gain works; for modes 5/6 use sysfs (its `maccel get mode` misreports ordinals 5/6) |
+| **Local patched 0.7.0 (`/usr/bin/maccel`, built from this patch)** | **Gain yes / LUT yes / H-V yes** — adds `set mode lut`/`hv-lut`, `set/get lut-x/lut-y`, `set/get lut-vx/lut-vy`, `set/get speed-metric`, `set all lut`/`hv-lut` hints, LUT/H-V TUI tabs; writes LUT/H-V/MODE reset scripts | Built by `fedora/install.sh --with-cli`: copies this repo's driver headers + applies `patches/01-cli-lut.patch`. `maccel get mode` shows "Look-up Table" / "H/V Look-up Table" |
 
 Rebuild the CLI anytime (`--with-cli` does this automatically, copies this
 repo's driver headers, applies `patches/01-cli-lut.patch`, and falls back to
@@ -78,12 +78,13 @@ sudo install -m755 /tmp/maccel-pr119/target/release/maccel /usr/bin/maccel
 With only the old 0.6.0 CLI, mode 4 is configured via sysfs (root README /
 [03-modes-and-configuration.md](03-modes-and-configuration.md)).
 
-**Mode 5 (Custom LUT)** works through the locally patched CLI installed by
-`--with-cli` (`maccel set lut-x/lut-y` + `maccel set mode lut`; reset
-scripts written automatically). Stock 0.6.0/0.7.0 binaries lack the LUT
-variant and need sysfs (see [03](03-modes-and-configuration.md)); if the
-CLI patch fails to apply, the installer warns and builds stock 0.7.0.
-Modes 0–4 remain compatible across all CLI versions.
+**Modes 5/6 (Custom LUT / H/V LUT)** work through the locally patched CLI
+installed by `--with-cli` (`maccel set lut-x/lut-y`, `lut-vx/lut-vy`,
+`speed-metric` + `maccel set mode lut|hv-lut`; reset scripts written
+automatically). Stock 0.6.0/0.7.0 binaries lack the LUT/H-V variants and
+need sysfs (see [03](03-modes-and-configuration.md)); if the CLI patch fails
+to apply, the installer warns and builds stock 0.7.0. Modes 0–4 remain
+compatible across all CLI versions.
 
 ## Secure Boot
 

@@ -81,7 +81,7 @@ static struct accel_args parse_accel_args(void) {
   struct accel_args accel = {0};
 
   enum accel_mode mode = (enum accel_mode)PARAM_MODE;
-  if (mode > lut)
+  if (mode > hv_lut)
     mode = no_accel;
   accel.tag = mode;
 
@@ -116,6 +116,10 @@ static struct accel_args parse_accel_args(void) {
     accel.args.linear.accel = maccel_ACCEL;
     accel.args.linear.offset = maccel_OFFSET;
     accel.args.linear.output_cap = maccel_OUTPUT_CAP;
+    break;
+  }
+  case hv_lut: {
+    accel.args.hv_lut.metric = (enum speed_metric)PARAM_SPEED_METRIC;
     break;
   }
   case lut:
