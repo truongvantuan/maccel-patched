@@ -1,0 +1,5 @@
+# Custom Curve preset 2: Capped Linear (mouseacceleration.com/user_guide.html#presets)
+# Approximate LUT table sampled from the published preview SVG (axes 0..35 in/s, 0..2.4 sensitivity);
+# RDP tolerance 0.002 sensitivity. Units: normalized speed = inches/sec (counts/ms at 1000 DPI), Y = multiplier.
+X=0.000,29.052,29.218,35.000
+Y=1.0000,1.9957,1.9978,1.9978

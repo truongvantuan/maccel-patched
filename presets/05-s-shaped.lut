@@ -1,0 +1,5 @@
+# Custom Curve preset 5: S-Shaped (mouseacceleration.com/user_guide.html#presets)
+# Approximate LUT table sampled from the published preview SVG (axes 0..35 in/s, 0..2.4 sensitivity);
+# RDP tolerance 0.002 sensitivity. Units: normalized speed = inches/sec (counts/ms at 1000 DPI), Y = multiplier.
+X=0.000,0.877,2.109,4.194,5.261,6.469,7.536,8.578,9.455,10.687,11.374,12.773,16.445,18.199,19.597,20.474,21.872,22.749,23.791,24.668,26.066,26.943,28.175,35.000
+Y=1.0000,1.0000,1.0065,1.0303,1.0498,1.0801,1.1126,1.1515,1.1905,1.2511,1.2900,1.3766,1.6255,1.7316,1.8030,1.8420,1.8939,1.9199,1.9459,1.9632,1.9827,1.9913,1.9978,1.9978

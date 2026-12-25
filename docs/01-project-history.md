@@ -368,3 +368,27 @@ Focused on the driver source against Fedora 45 + koon `7.4.0-59` fc46:
   55.8 ns (Linear 58.4, gain 66.9 in same run); docs + patch regenerated.
   Not adopted from forks: paccel wholesale rewrite, classic PR #113 as-is,
   Nix module fixes (no Nix packaging), SouthPenguinJay hacks/leaked key.
+
+### Phase 12 — Custom Curve presets extracted into LUT files (2026-12-25)
+
+- Analysed mouseacceleration.com/user_guide.html#presets (18 presets):
+  page embeds 201-sample SVG preview graphs with plot axes x=12.3..160,
+  y=110.8..0. Calibrated X = 0–35 inches/sec linear (Preset 4 Offset Linear
+  kink at 5 in/s; Preset 6 linear) and Y = 0–2.4 sensitivity linear
+  (Preset 0/17 baseline y=64.6 → 1.0; Preset 7 starts y=110.8 → 0).
+- Generated `presets/*.lut` for velocity-only presets 1–8, 15, 16 by RDP
+  (tol 0.002 sensitivity, 2–28 points each) from the preview paths; added
+  `presets/apply.sh` (list, apply by name, optional SENS_MULT override;
+  default exact scaling sens-mult = input-dpi/1000 which writes CLI reset
+  scripts automatically).
+- Presets 9/10/17 not shipped as equivalent (Hand Accel Modulation; 9/10
+  static curves identical to 7/8; 17 static 1.0); 11–14 not shipped (two
+  separate H/V curves + Independent metric/Bias/Dimension; one shared
+  curve + yx-ratio cannot reproduce); Preset 0 maps to mode 3 no_accel.
+- Tested `presets/apply.sh natural` live: mode 5, LUT_X/Y readback match,
+  sens-mult=1.6, reset scripts written, uinput probe 78.75 avg vs 60.10
+  Linear in same probe; restored daily state (MODE 0, sens 0.62, LUT
+  empty, original 7 reset scripts md5 identical, old sysfs profile
+  identical). Also caught and restored stray LUT/MODE reset scripts from
+  the earlier CLI round-trip; reset dir now exact 7 originals.
+- Docs: `docs/11-custom-curve-presets.md`, index/README/03 history links.

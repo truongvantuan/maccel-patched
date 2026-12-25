@@ -263,6 +263,13 @@ Sampling a Custom Curve profile into `LUT_X`/`LUT_Y`:
 above is recommended because it keeps the same table valid across DPI
 changes.)
 
+Ten of the guide's presets (1 Natural, 2 Capped Linear, 3 Quadratic,
+4 Offset Linear, 5 S-Shaped, 6 Uncapped Linear, 7 Precision, 8 Jump,
+15 Windows EPP, 16 Power Curve) are provided as ready-to-apply LUT files
+under `presets/` with `presets/apply.sh`; presets 9–14 and 17 need hand
+acceleration modulation or separate H/V curves and are explained in
+[11-custom-curve-presets.md](11-custom-curve-presets.md).
+
 ## Common parameters
 
 | CLI name | Sysfs | Meaning |

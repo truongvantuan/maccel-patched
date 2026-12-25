@@ -245,6 +245,20 @@ static LUT. With the patched CLI, reset scripts are written automatically;
 for raw sysfs writes create `set_last_LUT_X_value.sh`/`set_last_LUT_Y_value.sh`
 manually (see `docs/03-modes-and-configuration.md`).
 
+Ten Custom Curve presets reconstructed from the mouseacceleration.com guide
+previews are available under `presets/`:
+
+```bash
+presets/apply.sh --list
+presets/apply.sh 01-natural        # exact Custom Curve scaling: sens-mult = dpi/1000
+SENS_MULT=0.8 presets/apply.sh 05-s-shaped   # or scale globally
+maccel set mode linear; maccel set param sens-mult 0.62   # back to daily
+```
+
+See `docs/11-custom-curve-presets.md` for all 18 presets, extraction
+calibration, and the presets that need unsupported modulation/two-axis
+features.
+
 ## Build, install, uninstall
 
 ### Arch / CachyOS

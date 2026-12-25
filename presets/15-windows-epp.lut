@@ -1,0 +1,5 @@
+# Custom Curve preset 15: Windows Enhance Pointer Precision (mouseacceleration.com/user_guide.html#presets)
+# Approximate LUT table sampled from the published preview SVG (axes 0..35 in/s, 0..2.4 sensitivity);
+# RDP tolerance 0.002 sensitivity. Units: normalized speed = inches/sec (counts/ms at 1000 DPI), Y = multiplier.
+X=0.000,0.166,0.355,0.521,0.711,0.877,1.043,1.232,1.398,1.588,1.754,1.919,2.275,2.441,2.796,3.152,3.507,4.194,4.550,5.782,6.991,7.867,9.810,12.773,16.280,22.227,29.573,35.000
+Y=0.4307,0.5390,0.6840,0.7835,0.8333,0.9675,1.1450,1.2706,1.3658,1.4394,1.4978,1.5455,1.6212,1.6515,1.6991,1.7359,1.7662,1.8095,1.8268,1.8701,1.8983,1.9134,1.9372,1.9589,1.9740,1.9892,2.0000,2.0043

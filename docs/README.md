@@ -28,6 +28,7 @@ done alongside it on the same machine (HP EliteDesk 405 G6).
 | [08-rollback-and-troubleshooting.md](08-rollback-and-troubleshooting.md) | Rollback snapshot, restore procedure, common problems |
 | [09-decisions-and-known-limits.md](09-decisions-and-known-limits.md) | Key decisions, rejected options, and known limitations |
 | [10-community-forks-review.md](10-community-forks-review.md) | 2026-12-25 survey of all 23 upstream forks/branches: LUT mode, paccel rewrite, classic accel, Nix fixes, security findings |
+| [11-custom-curve-presets.md](11-custom-curve-presets.md) | Custom Curve 18 presets mapped to maccel: 10 LUT files extracted from published previews, 8 unsupported/approximate cases explained |
 
 The root [README.md](../README.md) remains the short user-facing overview;
 `fedora/README.md` holds Fedora install details. This folder is the complete
@@ -63,6 +64,14 @@ pointer is a real risk.
   TUI tab, automatic reset scripts; stock 0.7.0 backup still sysfs-only).
   LUT bench 55.8 ns; single40 = double20 = triple10 live output, cancel
   20+(-20) = 0.
+- Custom Curve presets (2026-12-25): `presets/*.lut` for presets 1–8, 15,
+  16 reconstructed from the published preview SVGs at
+  mouseacceleration.com (axes calibrated 0–35 in/s, 0–2.4 sensitivity),
+  with `presets/apply.sh` helper; presets 9–14 and 17 require Hand Accel
+  Modulation / separate H-V curves / bias not in the driver and are
+  documented as non-equivalent; Preset 0 maps to `no_accel`. Tested
+  `apply.sh natural` live (probe 78.75 avg vs 60.10 Linear with exact
+  `sens-mult=1.6`), then restored daily state.
 - Live mouse: daily **Linear** profile restored after the gain experiments
   (accel 0.15, offset 0, output-cap 3.9, sens-mult 0.62, 1600 DPI); gain
   parameters at defaults. Synchronous Gain (mode 4) remains available; the
