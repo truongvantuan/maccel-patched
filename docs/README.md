@@ -51,9 +51,15 @@ pointer is a real risk.
 **State as of 2026-12-24.**
 
 - All commits on `main` are pushed to `origin/main`.
-- Driver tests: **66/66 pass** (64-bit full suite; gain and magnitude suites
-  also green at `FIXEDPT_BITS=32`). Existing mode 0–3 snapshot outputs
-  unchanged by the mode-4 integration and by the 2026-12-24 optimizations.
+- Driver tests: **76/76 pass** (64-bit full suite; LUT, gain and magnitude
+  suites also green at `FIXEDPT_BITS=32`). Existing mode 0–3 snapshot
+  outputs unchanged by every integration/optimization.
+- New 2026-12-25 (community recommendations): **custom LUT mode 5**
+  (`LUT_X`/`LUT_Y` comma-separated params, up to 128 points, clamped/sorted,
+  prepared seqlock with precomputed slopes; `LUT_X`/`LUT_Y`/`MODE=5` via
+  sysfs since 0.7.0 CLI lacks LUT) and **multi-event frame aggregation**
+  (`sum_x/sum_y` per SYN_REPORT in the per-device runtime). LUT bench 55.8 ns;
+  single40 = double20 = triple10 live output, cancel 20+(-20) = 0.
 - Live mouse: daily **Linear** profile restored after the gain experiments
   (accel 0.15, offset 0, output-cap 3.9, sens-mult 0.62, 1600 DPI); gain
   parameters at defaults. Synchronous Gain (mode 4) remains available; the
@@ -70,9 +76,9 @@ pointer is a real risk.
   atomic64; param writes + snapshot refresh serialized by a mutex; gain
   above-table extrapolation precomputed; `fedora/install.sh` pipefail bug
   fixed so the rebuilt module actually reloads and builds all headers-present
-  kernels. Kernel build warning-free (also `-Wall -Wextra`); **66 tests**;
-  profile verified byte-identical after DKMS reload across all three koon
-  7.4 kernels.
+  kernels. Kernel build warning-free (also `-Wall -Wextra`); **66 tests**
+  at that point; profile verified byte-identical after DKMS reload across all
+  three koon 7.4 kernels.
 - Earlier 2026-12-22 source work (`39ccfdf`, `f51d82d`, `1f37c16`):
   prepared-config hot path reads directly under the seqlock instead of
   copying the 824-byte union per report; gain lookup uses bit-scan octave +
@@ -84,7 +90,8 @@ pointer is a real risk.
   ns/report** (3.0×), synchronous_gain prepared **166 → 65 ns** (2.6×),
   natural 196 → 96 ns, synchronous 340 → 232 ns — ~0.005% of one core at
   1000 Hz polling.
-- DKMS builds installed for all three koon 7.4 kernels (74d/74e/74f);
+- DKMS builds installed for all three koon 7.4 kernels (74d/74e/74g;
+  machine rebooted into 74g during the 2026-12-25 work);
   the old 7.3.8 official kernel headers are no longer available in the
   repos.
 - System audit (2026-12-24, see [05-system-optimization.md](05-system-optimization.md)):
@@ -113,7 +120,8 @@ pointer is a real risk.
 | Stock 0.6.0 multi-mouse bug | Reproduced (solo mean 47.65 vs interleaved 56.40 counts); patched build identical (20.40 / 20.40) |
 | Parameter parsing | Was ~8× `atofp()` per report; now parsed once on write, hot path = 0 parses |
 | Per-report cost (Linear, prepared) | ~260 ns (0.6.0) → 164 ns (prepared) → **55–57 ns** after 2026-12-24 sqrt/interval optimization (~78% less than 0.6.0) |
-| Per-report cost (Gain, prepared) | Prepared LUT **65–66 ns** after 2026-12-24 optimization (was 166 ns); high-speed extrapolation line precomputed; kernel path no longer copies 824-byte prepared union |
+| Per-report cost (Gain, prepared) | Prepared LUT **65–66 ns** after 2026-12-24 optimization (was 166 ns); high-speed extrapolation line precomputed; kernel path no longer copies prepared union |
+| Per-report cost (Custom LUT, prepared) | **55.8 ns** (mode 5, 2026-12-25): bounded binary search + one multiply; precomputed slopes under prepared seqlock |
 | Panic risk | Saturating division + dt guards; 200k-report stress bounded, no oops |
 | New mode (Synchronous Gain) | Integrated, live-verified (probe avg matched prediction), extreme-value tested, optimized on 2026-12-22/24 |
 | Mouse feel | Daily profile is Linear (sens-mult 0.62 at 1600 DPI); Synchronous Gain mode 4 integrated as an alternative with flat-1:1 and Windows-EPP fits documented |

@@ -13,8 +13,9 @@
 | `driver/accel/linear.h` | Linear curve (+ `offset==0` fast path) |
 | `driver/accel/natural.h` | Natural curve |
 | `driver/accel/synchronous.h` | Legacy Synchronous curve |
-| `driver/accel/synchronous_gain.h` | Synchronous Gain curve (mode 4, LUT) |
-| `driver/accel/mode.h` | `enum accel_mode` (0 linear, 1 natural, 2 synchronous, 3 no_accel, 4 synchronous_gain) |
+| `driver/accel/synchronous_gain.h` | Synchronous Gain curve (mode 4, integrated LUT) |
+| `driver/accel/lut.h` | Custom user LUT curve (mode 5, prepared 128-point table with slopes) |
+| `driver/accel/mode.h` | `enum accel_mode` (0 linear, 1 natural, 2 synchronous, 3 no_accel, 4 synchronous_gain, 5 lut) |
 | `driver/fixedptc.h`, `math.h`, `speed.h` | Q32.32 fixed point, math helpers, speed computation |
 | `driver/tests/` | Userspace test suites (greatest framework), snapshots |
 | `tests/uinput_isolation.c` | Real-kernel two-mouse end-to-end test + stress |
@@ -51,27 +52,46 @@ Consequences:
   division, and no `fpt_ln`/`fpt_div` for curve constants.
 - Linear with `offset == 0` (the daily profile) skips the generic
   `accel*(speed²/speed)` divide entirely: `sens = accel*speed` directly.
-- `struct prepared_accel_args` is 824 bytes once the 97-entry gain LUT is in
-  its union. The kernel path no longer copies that union per report:
+- `struct prepared_accel_args` is now ~3 KB because its union carries both
+  the 97-entry gain LUT and the 128-point custom LUT (X, Y and precomputed
+  segment slopes). The kernel path never copies that union per report:
   `f_accelerate_cached()` reads the published struct directly inside the
   seqlock and retries (restoring input/carry) only if a parameter write
-  overlapped. Linear reports therefore touch only the common + linear
-  fields, not the LUT's cache lines; prepared structs are passed by const
-  pointer through the curve functions.
+  overlapped. Linear reports touch only common + linear cache lines. The
+  build slot for the next snapshot is static (`next_cached_args`, used only
+  by serialized writers), so the ~3 KB union never lands on a kernel stack.
 - Synchronous Gain builds its 97-point LUT at prepare time (~40–50 µs at a
   sysfs write) — readers never wait for it. Activation constants are built
   once per LUT rebuild (not per trapezoid sample); the hot lookup uses a
   bit-scan octave, shift-based interpolation index (no divide), a cached
   below-first sensitivity, and slope + intercept/speed extrapolation above
   the table top (no large intermediate overflow in 32-bit fixed point).
+- Custom LUT mode (mode 5, from the community `feature/lut-mode` branch)
+  builds its table at parameter-write time: rows are clamped, sorted by X,
+  near-duplicates merged (later Y wins), and segment slopes precomputed
+  (`prepare_lut_curve_args_into`). The hot path is one bounded binary search
+  (≤ 7 iterations for 128 points) plus one multiply — no divide per report.
+  Empty table → identity; single point → constant.
 
 ## Per-device runtime
 
 `struct maccel_runtime` (allocated per `input_handle`, freed on disconnect)
 holds: fractional carry, last-report timestamp, primed flag, REL_X/REL_Y
-frame pointers, and rotation-injection state. No file statics remain, so
-multiple mice are fully independent — proven by the solo/interleaved
-uinput test giving bit-identical output.
+frame pointers, per-frame movement sums, and rotation-injection state. No
+file statics remain, so multiple mice are fully independent — proven by
+the solo/interleaved uinput test.
+
+**Multi-event frame aggregation** (adapted from `l3afyb0y/paccel`): input
+devices may emit several `REL_X`/`REL_Y` events before one `SYN_REPORT`.
+`rt_update_mouse_move()` now accumulates every same-axis event into
+`sum_x`/`sum_y` in the per-device runtime, keeps the first event's slot as
+the output location, and zeros duplicate events so `maccel_events()`'
+compaction drops them. `SYN_REPORT` accelerates the clamped sum once.
+This fixes a gap where previously only the last axis event per frame was
+accelerated and earlier ones passed through unmodified. Single-event
+frames behave identically to before; three events 10+15+15 and one 40
+produced identical output (`avg=60.10`, 60 events / 60 frames), and
+cancelling events 20 + (-20) produced zero movement.
 
 Timing guards: first report per device passes through unchanged (no
 invented speed from a huge delta); `dt == 0` is identity; `dt` clamped to
@@ -87,8 +107,11 @@ invented speed from a huge delta); `dt == 0` is identity; `dt` clamped to
   calls `refresh_cached_args()` (re-prepare + seqlock publish).
 - **Read:** emits the raw fixed-point integer, so the sysfs ABI and CLI are
   unchanged from upstream.
-- **MODE:** accepts 0–4 only (`linear`…`synchronous_gain`); `5` → `-EINVAL`
-  (verified live).
+- **MODE:** accepts 0–5 (`linear`…`synchronous_gain`, `lut`); `6` → `-EINVAL`
+  (verified live). `LUT_X`/`LUT_Y` are custom comma-separated array
+  callbacks using the same `parse_fpt()` syntax (raw fixed-point integers or
+  decimals), reject malformed input and more than 128 values, preserve the
+  old table on error, and publish through the same lock + seqlock refresh.
 
 ## Sanitization bounds (`sanitize_accel_args`, `accel.h`)
 
@@ -100,6 +123,7 @@ invented speed from a huge delta); `dt == 0` is identity; `dt` clamped to
 | Linear `accel` / `offset` | `[0, 128]` / `[0, 1000]`; `output_cap>0` clamped `[1, 64]` |
 | Natural | denormal decay/limit lifted off their edges; offset `[0, 1000]` |
 | Synchronous **and** Synchronous Gain (shared `sanitize_sync_curve`) | gamma `(→1 if ≤0)` then `[0.001, 8]`; smooth `[0, 1]`; motivity ≤1.01→1.01 then `[1.01, 16]`; sync-speed ≤0.01→0.01 then capped `[0.01, 16384]` |
+| Custom LUT (`lut.h`) | X clamped `[0, 16384]` and sorted; Y clamped `[0.01, 64]`; rows within `0.0001` c/ms merged (later Y wins, preserving a safe segment slope); empty table = 1.0 |
 | Final sensitivity | clamped `[0, 64]` per axis |
 | Input deltas / speed | ±4096 counts; speed bounded in `speed.h` |
 

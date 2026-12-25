@@ -19,10 +19,21 @@ static inline void rt_update_mouse_move(struct maccel_runtime *rt,
                                         struct input_value *value) {
   switch (value->code) {
   case REL_X:
-    rt->x = &value->value;
+    /*
+     * Keep the first event's slot as the frame's output location and
+     * accumulate every same-axis event into the runtime sum. Zero the raw
+     * value so maccel_events()' zero-value compaction drops duplicates.
+     */
+    if (rt->x == NULL)
+      rt->x = &value->value;
+    rt->sum_x += value->value;
+    value->value = NONE_EVENT_VALUE;
     break;
   case REL_Y:
-    rt->y = &value->value;
+    if (rt->y == NULL)
+      rt->y = &value->value;
+    rt->sum_y += value->value;
+    value->value = NONE_EVENT_VALUE;
     break;
   default:
     dbg("bad movement input_value: (code, value) = (%d, %d)", value->code,
@@ -30,16 +41,25 @@ static inline void rt_update_mouse_move(struct maccel_runtime *rt,
   }
 }
 
+/* Clamp the frame's accumulated movement the same way f_accelerate does. */
+static inline int rt_clamp_sum(s64 sum) {
+  if (sum > MACCEL_MAX_INPUT)
+    return MACCEL_MAX_INPUT;
+  if (sum < -MACCEL_MAX_INPUT)
+    return -MACCEL_MAX_INPUT;
+  return (int)sum;
+}
+
 static inline int rt_get_x(struct maccel_runtime *rt) {
   if (rt->x == NULL)
     return NONE_EVENT_VALUE;
-  return *rt->x;
+  return rt_clamp_sum(rt->sum_x);
 }
 
 static inline int rt_get_y(struct maccel_runtime *rt) {
   if (rt->y == NULL)
     return NONE_EVENT_VALUE;
-  return *rt->y;
+  return rt_clamp_sum(rt->sum_y);
 }
 
 static inline void rt_set_x(struct maccel_runtime *rt, int value) {

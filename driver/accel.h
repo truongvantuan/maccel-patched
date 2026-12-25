@@ -2,6 +2,7 @@
 #define _ACCEL_H_
 
 #include "accel/linear.h"
+#include "accel/lut.h"
 #include "accel/mode.h"
 #include "accel/natural.h"
 #include "accel/synchronous.h"
@@ -18,6 +19,7 @@ union __accel_args {
   struct linear_curve_args linear;
   struct synchronous_curve_args synchronous;
   struct synchronous_gain_curve_args synchronous_gain;
+  struct lut_curve_args lut;
   struct no_accel_curve_args no_accel;
 };
 
@@ -41,6 +43,7 @@ union __prepared_accel_args {
   struct prepared_linear_curve_args linear;
   struct prepared_synchronous_curve_args synchronous;
   struct prepared_synchronous_gain_curve_args synchronous_gain;
+  struct prepared_lut_curve_args lut;
   struct no_accel_curve_args no_accel;
 };
 
@@ -169,6 +172,7 @@ static inline void sanitize_accel_args(struct accel_args *args) {
                         &gain->sync_speed);
     break;
   }
+  case lut:
   case no_accel:
   default:
     break;
@@ -177,46 +181,61 @@ static inline void sanitize_accel_args(struct accel_args *args) {
 
 const fpt DEG_TO_RAD_FACTOR = fpt_xdiv(FIXEDPT_PI, fpt_rconst(180));
 
-static inline struct prepared_accel_args
-prepare_accel_args(struct accel_args args) {
+/*
+ * Fill a caller-owned prepared config. The kernel refresh path keeps this
+ * destination in a static slot (the LUT preparation makes the union ~3 KB);
+ * a report only ever dereferences it under the seqlock, never copies it.
+ */
+static inline void prepare_accel_args_into(const struct accel_args *input,
+                                           struct prepared_accel_args *prepared) {
+  struct accel_args args = *input;
+
   sanitize_accel_args(&args);
 
-  struct prepared_accel_args prepared = {
-      .sens_mult = args.sens_mult,
-      .yx_ratio = args.yx_ratio,
-      .dpi_factor = fpt_div(NORMALIZED_DPI, args.input_dpi),
-      .cos_angle = FIXEDPT_ONE,
-      .sin_angle = 0,
-      .rotation_enabled = args.angle_rotation_deg != 0,
-      .tag = args.tag,
-  };
+  prepared->sens_mult = args.sens_mult;
+  prepared->yx_ratio = args.yx_ratio;
+  prepared->dpi_factor = fpt_div(NORMALIZED_DPI, args.input_dpi);
+  prepared->cos_angle = FIXEDPT_ONE;
+  prepared->sin_angle = 0;
+  prepared->rotation_enabled = args.angle_rotation_deg != 0;
+  prepared->tag = args.tag;
 
-  if (prepared.rotation_enabled) {
+  if (prepared->rotation_enabled) {
     fpt radians = fpt_mul(args.angle_rotation_deg, DEG_TO_RAD_FACTOR);
-    prepared.cos_angle = fpt_cos(radians);
-    prepared.sin_angle = fpt_sin(radians);
+    prepared->cos_angle = fpt_cos(radians);
+    prepared->sin_angle = fpt_sin(radians);
   }
 
   switch (args.tag) {
   case synchronous_gain:
-    prepared.args.synchronous_gain =
+    prepared->args.synchronous_gain =
         prepare_synchronous_gain_curve_args(args.args.synchronous_gain);
     break;
   case synchronous:
-    prepared.args.synchronous =
+    prepared->args.synchronous =
         prepare_synchronous_curve_args(args.args.synchronous);
     break;
   case natural:
-    prepared.args.natural = prepare_natural_curve_args(args.args.natural);
+    prepared->args.natural = prepare_natural_curve_args(args.args.natural);
     break;
   case linear:
-    prepared.args.linear = prepare_linear_curve_args(args.args.linear);
+    prepared->args.linear = prepare_linear_curve_args(args.args.linear);
+    break;
+  case lut:
+    prepare_lut_curve_args_into(&prepared->args.lut);
     break;
   case no_accel:
   default:
     break;
   }
+}
 
+/* Convenience wrapper for userspace tests / single-shot callers. */
+static inline struct prepared_accel_args
+prepare_accel_args(struct accel_args args) {
+  struct prepared_accel_args prepared;
+
+  prepare_accel_args_into(&args, &prepared);
   return prepared;
 }
 
@@ -230,6 +249,10 @@ static inline struct vector sensitivity(fpt input_speed,
   fpt sens;
 
   switch (args.tag) {
+  case lut:
+    dbg("accel mode %d: lut", args.tag);
+    sens = __lut_sens_fun(input_speed, args.args.lut);
+    break;
   case synchronous_gain:
     dbg("accel mode %d: synchronous_gain", args.tag);
     sens = __synchronous_gain_sens_fun(input_speed,
@@ -264,6 +287,10 @@ prepared_sensitivity(fpt input_speed,
   fpt sens;
 
   switch (args->tag) {
+  case lut:
+    dbg("accel mode %d: lut", args->tag);
+    sens = __prepared_lut_sens_fun(input_speed, &args->args.lut);
+    break;
   case synchronous_gain:
     dbg("accel mode %d: synchronous_gain", args->tag);
     sens = __prepared_synchronous_gain_sens_fun(

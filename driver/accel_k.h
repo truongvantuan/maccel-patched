@@ -27,9 +27,17 @@ struct maccel_runtime {
   u64 last_report_ns;
   bool primed;
 
-  /* Pointers into the event buffer of the frame being assembled. */
+  /* Pointers to the first REL_X/REL_Y event value of the frame. */
   int *x;
   int *y;
+
+  /*
+   * Per-frame sums of every REL_X/REL_Y event before SYN_REPORT. Some
+   * devices emit several same-axis events in one report; accelerating the
+   * summed movement once is correct, while upstream only saw the last one.
+   */
+  s64 sum_x;
+  s64 sum_y;
 
   /* Synthetic cross-axis storage, used by angle rotation (>= 6.11). */
   bool injected_x;
@@ -41,6 +49,8 @@ struct maccel_runtime {
 static inline void maccel_runtime_reset_frame(struct maccel_runtime *rt) {
   rt->x = NULL;
   rt->y = NULL;
+  rt->sum_x = 0;
+  rt->sum_y = 0;
   rt->injected_x = false;
   rt->injected_y = false;
   rt->synthetic_x = 0;
@@ -71,7 +81,7 @@ static struct accel_args parse_accel_args(void) {
   struct accel_args accel = {0};
 
   enum accel_mode mode = (enum accel_mode)PARAM_MODE;
-  if (mode > synchronous_gain)
+  if (mode > lut)
     mode = no_accel;
   accel.tag = mode;
 
@@ -108,6 +118,7 @@ static struct accel_args parse_accel_args(void) {
     accel.args.linear.output_cap = maccel_OUTPUT_CAP;
     break;
   }
+  case lut:
   case no_accel:
   default: {
   }
@@ -123,13 +134,21 @@ static struct accel_args parse_accel_args(void) {
  */
 static DEFINE_SEQLOCK(accel_args_lock);
 static struct prepared_accel_args cached_args;
+/*
+ * Build slot for prepare_accel_args_into(). Parameter writes are serialized
+ * by maccel_param_lock (params.h) and this runs only from those writes or
+ * module init, so a single static slot avoids a ~3 KB stack frame in the
+ * kernel (the LUT prepared table dominates the union).
+ */
+static struct prepared_accel_args next_cached_args;
 
 static void refresh_cached_args(void) {
-  struct prepared_accel_args next = prepare_accel_args(parse_accel_args());
+  struct accel_args raw = parse_accel_args();
   unsigned long flags;
 
+  prepare_accel_args_into(&raw, &next_cached_args);
   write_seqlock_irqsave(&accel_args_lock, flags);
-  cached_args = next;
+  cached_args = next_cached_args;
   write_sequnlock_irqrestore(&accel_args_lock, flags);
 }
 

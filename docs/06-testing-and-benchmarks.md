@@ -6,8 +6,8 @@ test record.
 ## Userspace test suites (`make -C driver test`)
 
 Greatest-based suites over the same headers the kernel module compiles.
-**66 tests total, all passing** at the last full run (64-bit), with the gain
-and magnitude suites also green at `-DFIXEDPT_BITS=32`:
+**76 tests total, all passing** at the last full run (64-bit), with the LUT,
+gain and magnitude suites also green at `-DFIXEDPT_BITS=32`:
 
 | Suite | Tests | Covers |
 | --- | --- | --- |
@@ -17,6 +17,7 @@ and magnitude suites also green at `-DFIXEDPT_BITS=32`:
 | `fp_to_str` | 4 | Fixed-point → string |
 | (guard suite) | 5 | Division guards |
 | `input_speed_snapshots` | 8 | Speed computation snapshots |
+| `lut_tests` | 10 | Mode ordinal 5; empty table identity; single point constant; exact points/midpoints/flat ends; unsorted rows sorted; duplicate & near-duplicate X merge (later Y wins); extreme clamp bounds (X 0–16384, Y 0.01–64); mismatched count = min and capped at 128; prepared pipeline with sens-mult/yx-ratio matches raw lookup |
 | `magnitude_tests` | 5 | Single-axis exact magnitude (sign-symmetric), Pythagoras diagonals (3-4-5 etc.), sqrt edge cases and square-rounding bound, differential `maccel_sqrt` vs `fpt_sqrt` within 2 ulp over 3,000 pseudo-random values |
 | `stability` | 9 | Per-device isolation, zero/negative interval, DPI 0, cap < 1, negative accel, zero sens, huge input, bounded sensitivity |
 | `synchronous_gain_tests` | 9 | Ordinal preservation (0–3 unchanged, gain = 4), Raw Accel reference values, below-first-point clamp, prepared==LUT path, prepared high-speed extrapolation equality (0.125/512/1024/100000), gain≠legacy synchronous separation, invalid-param sanitization (incl. sync-speed upper clamp), extreme-param boundedness, edge speeds (0/negative/16384, high-speed extrapolation) |
@@ -42,7 +43,9 @@ Notes:
   `fpt_div` path over 243,014 timestamps (100 ns–1 s): 0 mismatches.
 - `make -C driver build DRIVER_CFLAGS='-DFIXEDPT_BITS=64 -O3 -march=native'`
   on the running 7.4 koon kernel: clean compile, no warnings/errors (also
-  clean with `-Wall -Wextra`).
+  clean with `-Wall -Wextra`). Re-verified 2026-12-25 on
+  `7.4.0-59.koon.hp.74g.fc46.x86_64` (CONFIG_FRAME_WARN=2048), including
+  LUT + frame aggregation changes.
 - Stability pass 2026-12-24 (see `docs/02`): 66/66 tests at 64-bit after
   adding the above-table prepared extrapolation test and the sqrt
   differential test; live `/dev/maccel` pread verified for sizes 1–8,
@@ -53,6 +56,17 @@ Notes:
   (solo 21.10 / interleaved 21.05 mean), buttons PASS, temp MODE=4 probe
   worked (8.73 avg) and profile restored identical; bench unchanged within
   noise (Linear prepared 57.2 ns, gain prepared 66.0 ns).
+- 2026-12-25 community integration: added `lut_tests` (10) and frame
+  aggregation; **76/76 tests pass** at 64-bit, LUT 10/10 and gain 9/9 at
+  32-bit, kernel build clean with `-Wall -Wextra` on `7.4.0-59…74g`, all
+  modes 0–4 snapshot tests unchanged. Live LUT checks: decimal config/readback
+  exact, invalid row and 129-row rejections preserved old table, mode 5
+  accepted, live Y update changed probe from 26.48 to 52.27 avg, empty table
+  identity 15.90 avg (predictions 28.0/56.1/15.5; timing run ~1.06 ms/frame),
+  profile restored byte-identical after test. Live frame aggregation:
+  `single40`, `double20`, `triple10` all produced `sum=3606 avg=60.10` with
+  `out_events=60`, `cancel` (20, -20) produced 0 events/sum. LUT prepared
+  bench 55.8 ns/report.
 
 ## Live-kernel tests (real input handler)
 
@@ -76,9 +90,25 @@ ACCEL before: 644245094
 echo 0.15 > ACCEL      -> 644245094   (decimal accepted)
 echo abc > ACCEL       -> -EINVAL     (rejected, old value kept)
 echo 644245094 > ACCEL -> 644245094   (CLI raw form unchanged)
-echo 5 > MODE          -> -EINVAL     (mode bounds 0–4)
+echo 5 > MODE          -> 5           (mode bounds 0–5; echo 6 -> -EINVAL)
 echo 2.0 > SYNC_GAIN_MOTIVITY -> 8589934592   (decimal form works)
+echo "0.0,10.0,50.0,500.0" > LUT_X -> 0,42949672960,214748364800,2147483648000
+echo "1.0,abc" > LUT_Y -> -EINVAL      (old table preserved)
 ```
+
+### Live LUT + frame aggregation (uinput, Linear daily profile)
+
+- Probe: 60 frames of dx=40 at ~1 ms; with daily Linear/sens 0.62 result
+  avg=60.10, 60 events/frame. Frame aggregation: sending 20+20 or 10+15+15 in
+  one frame produced identical `sum=3606 avg=60.10 out_events=60`; sending
+  20 + (-20) in one frame produced 0 events / sum 0. Previously only the last
+  axis event in a frame was accelerated and the earlier ones passed through
+  raw; single-event behavior is unchanged.
+- LUT mode 5 with table `(0,0.5),(10,0.5),(50,4.0),(500,4.0)` (normalized
+  speed at dx=40 × 0.625 ≈ 25): 26.48 avg ≈ prediction ~28 (actual cadence
+  ~1.06 ms); doubling Y live gave 52.27 avg; clearing the table (identity)
+  gave 15.90 avg (prediction ~15.5). Mode restored to 0, table cleared,
+  old sysfs profile diff = identical, 7 reset scripts md5-unchanged.
 
 ### Mode-4 live probe (uinput, 60 reports of dx=20 @ ~1 ms, SENS_MULT=1, DPI=1000)
 
@@ -112,6 +142,7 @@ optimization (prepared configuration):
 | natural 8×3, prepared | 228 ns | 196.5 ns | **96.4 ns** |
 | synchronous 8×3, prepared | 420 ns | 340.0 ns | **231.6 ns** |
 | synchronous_gain 8×3, prepared | — | 165.6 ns | **64.5 ns (2.6× faster)** |
+| lut 8×3, prepared (2026-12-25) | — | — | **55.8 ns** (same run: Linear 58.4, gain 66.9) |
 
 Why: profiling showed `fpt_sqrt()` was ~154 ns of the ~155 ns report path
 (`magnitude()` ran Newton from A/2 with one 128-bit fixed-point divide per
@@ -137,7 +168,9 @@ never block on it.
 
 ## Build verification record
 
-- `make -C driver build`: clean, no warnings (koon kernel, GCC).
+- `make -C driver build`: clean, no warnings (koon kernel, GCC; re-verified
+  2026-12-25 on `7.4.0-59.koon.hp.74g.fc46.x86_64` with `-Wall -Wextra`,
+  CONFIG_FRAME_WARN=2048 — static build slot keeps frames small).
 - DKMS installed for: running koon kernel, 7.3.9 koon, 7.4.0-rc koon
   (×2 variants). Official 7.3.8: no headers available in repos (upstream
   fact, recorded).

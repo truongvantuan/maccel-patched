@@ -28,22 +28,29 @@ ANGLE_ROTATION=0, plus all other modes' parameters (gain params at defaults
 full sysfs dump diff vs `sysfs-raw.txt` was identical, then the fitted gain
 profile was re-applied (MODE=4).
 
-## Current live profile (for the gain experiment)
+## Current live profile (after gain/LUT experiments)
 
-MODE=4 `synchronous_gain`, flat 1:1 matching Windows acceleration-off:
-`SYNC_GAIN_GAMMA` 0.5 (2147483648),
-`SYNC_GAIN_SMOOTH` 0.03 (128849019),
-`SYNC_GAIN_MOTIVITY` 1.01 (4337916969),
-`SYNC_GAIN_SPEED` 16384 (70368744177664),
-`SENS_MULT` 1.616 (6940667150),
-`INPUT_DPI` 1600, `YX_RATIO` 1.0, `ANGLE_ROTATION` 0.
-Exact fixed-point effective raw sensitivity is 1.0001 from 0.005 to
-1000 counts/ms.
+Daily **Linear**, restored after the gain experiments:
+`MODE=0`, `ACCEL=644245094` (0.15), `OFFSET=0`,
+`OUTPUT_CAP=16750372454` (3.9), `SENS_MULT=2662879724` (0.62; user-tuned),
+`INPUT_DPI=1600`, `YX_RATIO=1.0`, `ANGLE_ROTATION=0`.
+Gain parameters are back at defaults (1.0 / 0.5 / 1.5 / 5.0) and
+`LUT_X`/`LUT_Y` are empty. Reset scripts (7) match the original md5s.
 
-(Previously tried in this session: 0.7/0.7/2.1/3.0/1.91; 0.5/0.05/2.2/
-3.65/2.0 which hit fixed-point tanh drift; Windows-EPP fit 0.5/0.03/2.2/
-3.65/2.0 with log-RMSE 0.031. All remain documented in
-[03](03-modes-and-configuration.md).)
+Gain evaluation alternatives (mode 4) and the new Custom LUT (mode 5) are
+documented in [03](03-modes-and-configuration.md). The 2026-12-22 gain
+experiments included flat 1:1, Windows-EPP-fitted gain, and Linear-matched
+gain profiles; all were reverted afterwards.
+
+### Resetting the module to the daily profile
+
+```bash
+P=/sys/module/maccel/parameters
+sudo tee $P/MODE <<< 0
+sudo tee $P/LUT_X <<< ""
+sudo tee $P/LUT_Y <<< ""
+sudo tee $P/SENS_MULT <<< 2662879724
+```
 
 ## Roll back (immediate + survives reboot)
 
@@ -96,7 +103,9 @@ Then generate a `restore.sh` that writes the `KEY=value` lines back
 | Pointer still accelerated in games | Expected — kernel-level curve, same as upstream | No fix; raw-evdev games see the curve |
 | TUI blocks `modprobe -r` | TUI holds `/dev/maccel` | Close the TUI first |
 | Writing params denied | Not in `maccel` group | `sudo usermod -aG maccel $USER`, re-login |
-| `MODE=5` write fails | By design (modes 0–4 only) | — |
+| `MODE=6` write fails | By design (modes 0–5 only) | — |
+| `maccel get mode` shows Linear while mode 5 is active | 0.7.0 CLI lacks the LUT variant and falls back on ordinal 5 | Read `cat /sys/module/maccel/parameters/MODE`; restore with `echo 0 > …/MODE` |
+| LUT configured but mouse stopped / unchanged | Check `LUT_X`/`LUT_Y` counts and units; remember plain integers are raw fixed point (`10` ≠ 10.0) and Y is a multiplier clamped positive | Use decimals with "." or raw `value×2^32`; empty table = identity; see [03](03-modes-and-configuration.md) |
 
 ## Verification one-liners
 

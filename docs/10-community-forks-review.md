@@ -16,8 +16,8 @@ commits since then; all newer community work sits in forks/branches).
 
 | Fork / branch | Last work | What it adds | Applicable to us? |
 | --- | --- | --- | --- |
-| `AlexanderVanDamme/maccel` `feature/lut-mode` (commit `9cf3190`, 2026-11-02) | Nov 2026 | Custom user LUT mode (up to 128 points, linear interpolation, flat ends), unit + snapshot tests, Rust core/CLI/TUI hooks | **Most interesting.** Port as mode **5** with validation + prepared seqlock; see below |
-| `l3afyb0y/paccel` `main` (commit `de96497`, 2026-07-12) | Jul 2026 | Full personal rewrite/rename: ioctl config ABI, per-device state, frame aggregation, timing EWMA fallback, atomic telemetry, bounded read | **No wholesale** (breaks ABI/CLI, slower hot path); 2–3 ideas worth borrowing |
+| `AlexanderVanDamme/maccel` `feature/lut-mode` (commit `9cf3190`, 2026-11-02) | Nov 2026 | Custom user LUT mode (up to 128 points, linear interpolation, flat ends), unit + snapshot tests, Rust core/CLI/TUI hooks | **Integrated 2026-12-25 as mode 5** with clamping, sorting, prepared seqlock, precomputed slopes, comma params; see below |
+| `l3afyb0y/paccel` `main` (commit `de96497`, 2026-07-12) | Jul 2026 | Full personal rewrite/rename: ioctl config ABI, per-device state, frame aggregation, timing EWMA fallback, atomic telemetry, bounded read | **Frame aggregation integrated 2026-12-25**; rest no wholesale (breaks ABI/CLI, slower hot path) |
 | `nexiumbiz-debug` `classic-accel-mode` (PR #113, May 2026) + `poofeth` `classic-accel-111` + `pxlsec` `main` (May 2025) | May 2026 | Classic power curve `accel·(x-offset)^exponent/x` | No as-is; needs ordinal 5, sanitization, prepared cache, snapshots; LUT can represent it |
 | `Immelancholy/main`, `Lukas-C/main`, `chrisheib/fix/nixos-kernel-module-install` (PR #129) | Oct–Dec 2026 | Fix NixOS module install (`modules_install` + `kernelModuleMakeFlags` etc.) | Nix only; our tree has no Nix packaging |
 | `SouthPenguinJay/main` | Jan 2026 | "AI SLOP COMPATABILITY WITH 6.8 MINT KERNEL BEWARE" old-kernel hacks + accidentally committed MOK key in history | **Do not adopt** (see security note) |
@@ -263,11 +263,30 @@ script generates them under `/var/lib/dkms/` or user-chosen path).
    as-is (unverified, unsanitized, missing snapshots), or Nix fixes (not
    applicable to Fedora-only tree).
 4. **Keep our optimization lead:** compared with all forks, our tree
-   retains the prepared/seqlock config, 66 tests, hardened read/param
-   layers, gain mode 4, and 55–66 ns hot path; paccel's atomic config and
+   retains the prepared/seqlock config, now 76 tests, hardened read/param
+   layers, gain mode 4 + LUT mode 5, frame aggregation, and 56–67 ns hot path; paccel's atomic config and
    frame aggregation are the only genuinely competitive ideas, and we
    already have equivalent/better atomic telemetry, read bounds, and
    per-device state.
 5. Upstream has had no commits since 2026-08-02; open PRs (#113, #119,
    #124, #126, #127, #129) remain unmerged. Our adapted implementations
    and docs are the current maintained path for this Fedora desktop.
+
+## Integration status (2026-12-25)
+
+- **LUT mode — integrated as mode 5** (`driver/accel/lut.h`, params
+  `LUT_X`/`LUT_Y`, enum append only): clamps X `[0,16384]` / Y
+  `[0.01,64]`, sorts rows, merges near-duplicates (0.0001 c/ms, later Y
+  wins), precomputes segment slopes into the prepared configuration under
+  the existing seqlock, comma-separated decimal/raw params with invalid and
+  >128 rejection, empty table identity, 10 unit tests + live sysfs/probe
+  tests. Hot path 55.8 ns prepared. CLI limitation documented (sysfs only
+  for mode 5). 0.7.0 `maccel get mode` misreports mode 5 as Linear.
+- **Frame aggregation — integrated** in `driver/mouse_move.h` /
+  `input_handler.h` / `accel_k.h`: `sum_x`/`sum_y` per frame, first event
+  slot for output, duplicate zeroing dropped by compaction; live
+  single40 = double20 = triple10, cancel = 0.
+- **Not integrated:** paccel rewrite/ioctl/timing EWMA, classic PR #113,
+  Nix fixes, SouthPenguinJay hacks/leaked key.
+- Docs: `docs/02`, `03`, `04`, `06`, `08`, `09`, `README`, root README and
+  `patches/00-local-changes.patch` updated; tests 76/76.

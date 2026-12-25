@@ -42,9 +42,13 @@ static void event(struct input_handle *handle, struct input_value *value_ptr) {
     if (value_ptr->code != SYN_REPORT)
       return;
 
-    int x = rt_get_x(rt);
-    int y = rt_get_y(rt);
-    if (x || y) {
+    /*
+     * A frame can carry several REL_X/REL_Y events; rt_get_x/y return the
+     * clamped sum accumulated by rt_update_mouse_move(). Accelerate once.
+     */
+    if (rt->sum_x || rt->sum_y) {
+      int x = rt_get_x(rt);
+      int y = rt_get_y(rt);
       dbg("EV_SYN => code %d", value_ptr->code);
 
       /*

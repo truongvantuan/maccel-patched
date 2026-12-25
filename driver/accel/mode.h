@@ -6,7 +6,8 @@ enum accel_mode : unsigned char {
   natural,
   synchronous,
   no_accel,
-  synchronous_gain
+  synchronous_gain,
+  lut
 };
 
 #endif // !__ACCEL_MODE_H

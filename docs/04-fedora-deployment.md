@@ -55,12 +55,12 @@ one.
 target host, so this adapts to the CPU (Zen 2 here). `AUTOINSTALL=yes`
 rebuilds for new kernels automatically.
 
-## CLI versions — read this before configuring mode 4
+## CLI versions — read this before configuring modes 4 / 5
 
-| CLI | Mode gain? | Notes |
+| CLI | Mode gain / LUT? | Notes |
 | --- | --- | --- |
-| Upstream 0.6.0 (only if `MACCEL_CLI_REF=main` or a manual upstream build) | **No** — `set mode` rejects `synchronous-gain`; `set param` has no `sync-gain-*` names; mode 5+ sysfs writes still work at driver level | Backup kept at `/usr/local/bin/maccel-0.6.0.bak` |
-| PR #119-built 0.7.0 (**currently installed** at `/usr/bin/maccel`, built from `feat/78-synchronous-gain` @ `cedcd08`, and the new default for `--with-cli`) | **Yes** — `set mode synchronous-gain`, `set all synchronous-gain`, `sync-gain-*` params, TUI gain screen | Its sysfs names (`SYNC_GAIN_*`) and mode ordinal 4 match this driver exactly — verified live (reads and writes) |
+| Upstream 0.6.0 (only if `MACCEL_CLI_REF=main` or a manual upstream build) | **No / No** — `set mode` rejects `synchronous-gain` and `lut`; `set param` has no `sync-gain-*` or `lut-x/y` names; mode 4/5 sysfs writes still work at driver level | Backup kept at `/usr/local/bin/maccel-0.6.0.bak` |
+| PR #119-built 0.7.0 (**currently installed** at `/usr/bin/maccel`, built from `feat/78-synchronous-gain` @ `cedcd08`, and the new default for `--with-cli`) | **Gain yes / LUT no** — `set mode synchronous-gain`, `set all synchronous-gain`, `sync-gain-*` params, TUI gain screen; no `lut` mode or `LUT_X`/`LUT_Y` params | Its sysfs names (`SYNC_GAIN_*`) and mode ordinal 4 match this driver exactly — verified live. For mode 5 (LUT) use sysfs; `maccel get mode` misreports MODE=5 as Linear |
 
 Rebuild the 0.7.0 CLI anytime (`--with-cli` now does this automatically and
 falls back to upstream `main` with a warning only if the branch is unreachable;
@@ -75,6 +75,13 @@ sudo install -m755 /tmp/maccel-pr119/target/release/maccel /usr/bin/maccel
 
 With only the old 0.6.0 CLI, mode 4 is configured via sysfs (root README /
 [03-modes-and-configuration.md](03-modes-and-configuration.md)).
+
+**Mode 5 (Custom LUT) is newer than every shipped CLI:** configure `LUT_X`,
+`LUT_Y` and `MODE=5` via sysfs and add reset scripts manually for boot
+persistence (see [03](03-modes-and-configuration.md)). The installed 0.7.0
+CLI rejects `lut` and its `maccel get mode` falls back to Linear for
+ordinal 5 — read `/sys/module/maccel/parameters/MODE` while mode 5 is
+active. Modes 0–4 keep working normally through the CLI.
 
 ## Secure Boot
 

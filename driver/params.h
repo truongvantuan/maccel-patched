@@ -1,6 +1,7 @@
 #ifndef _PARAM_H_
 #define _PARAM_H_
 
+#include "accel/lut.h"
 #include "accel/mode.h"
 #include "fixedptc.h"
 #include <linux/kernel.h>
@@ -184,6 +185,127 @@ FPT_PARAM(SYNC_GAIN_MOTIVITY, 6442450944LL,
 FPT_PARAM(SYNC_GAIN_SPEED, 21474836480LL,
           "Set the midpoint speed for Synchronous Gain.");
 
+/* For Look-up Table Mode (mode 5) */
+
+/*
+ * Parse a comma-separated fixed-point list (raw values or decimals, same
+ * syntax as single parameters) into table slots. Reject garbage and more
+ * than LUT_MAX_POINTS entries; an empty/whitespace string clears the table.
+ */
+static int parse_fpt_list(const char *s, fpt *out, unsigned int *count_out) {
+  unsigned int count = 0;
+
+  for (;;) {
+    const char *start;
+    size_t len;
+    char token[32];
+    int error;
+
+    while (*s == ' ' || *s == '\t')
+      s++;
+    if (*s == '\0' || *s == '\n')
+      break;
+    if (*s == ',')
+      return -EINVAL;
+
+    start = s;
+    while (*s != '\0' && *s != ',' && *s != '\n' && *s != ' ' && *s != '\t')
+      s++;
+    len = (size_t)(s - start);
+    if (len == 0 || len >= sizeof(token))
+      return -EINVAL;
+    if (count >= LUT_MAX_POINTS)
+      return -EINVAL;
+
+    memcpy(token, start, len);
+    token[len] = '\0';
+    error = parse_fpt(token, &out[count]);
+    if (error)
+      return error;
+    count++;
+
+    while (*s == ' ' || *s == '\t')
+      s++;
+    if (*s == '\0' || *s == '\n')
+      break;
+    if (*s != ',')
+      return -EINVAL;
+    s++;
+  }
+
+  *count_out = count;
+  return 0;
+}
+
+static int set_lut_table(const char *val, fpt *table, unsigned int *count) {
+  fpt parsed[LUT_MAX_POINTS];
+  unsigned int n;
+  const int error = parse_fpt_list(val, parsed, &n);
+  unsigned int i;
+
+  if (error)
+    return error;
+
+  mutex_lock(&maccel_param_lock);
+  for (i = 0; i < n; i++)
+    table[i] = parsed[i];
+  WRITE_ONCE(*count, n);
+  refresh_cached_args();
+  mutex_unlock(&maccel_param_lock);
+  return 0;
+}
+
+static int get_lut_table(char *buffer, const fpt *table, unsigned int count) {
+  int written = 0;
+  unsigned int i;
+
+  if (count > LUT_MAX_POINTS)
+    count = LUT_MAX_POINTS;
+  for (i = 0; i < count; i++)
+    written += sysfs_emit_at(buffer, written, i ? ",%lld" : "%lld",
+                             (long long)READ_ONCE(table[i]));
+  written += sysfs_emit_at(buffer, written, "\n");
+  return written;
+}
+
+static int maccel_lut_x_set(const char *val, const struct kernel_param *kp) {
+  (void)kp;
+  return set_lut_table(val, LUT_TABLE_X, &LUT_COUNT_X);
+}
+
+static int maccel_lut_x_get(char *buffer, const struct kernel_param *kp) {
+  (void)kp;
+  return get_lut_table(buffer, LUT_TABLE_X, READ_ONCE(LUT_COUNT_X));
+}
+
+static int maccel_lut_y_set(const char *val, const struct kernel_param *kp) {
+  (void)kp;
+  return set_lut_table(val, LUT_TABLE_Y, &LUT_COUNT_Y);
+}
+
+static int maccel_lut_y_get(char *buffer, const struct kernel_param *kp) {
+  (void)kp;
+  return get_lut_table(buffer, LUT_TABLE_Y, READ_ONCE(LUT_COUNT_Y));
+}
+
+static const struct kernel_param_ops maccel_lut_x_ops = {
+    .set = maccel_lut_x_set,
+    .get = maccel_lut_x_get,
+};
+static const struct kernel_param_ops maccel_lut_y_ops = {
+    .set = maccel_lut_y_set,
+    .get = maccel_lut_y_get,
+};
+
+module_param_cb(LUT_X, &maccel_lut_x_ops, NULL, RW_USER_GROUP);
+MODULE_PARM_DESC(LUT_X,
+                 "Look-up table input speeds (counts/ms at 1000 DPI), comma "
+                 "separated fixed-point values or decimals (up to 128).");
+module_param_cb(LUT_Y, &maccel_lut_y_ops, NULL, RW_USER_GROUP);
+MODULE_PARM_DESC(LUT_Y,
+                 "Look-up table sensitivity multipliers, one per LUT_X entry, "
+                 "comma separated fixed-point values or decimals.");
+
 /* Flags */
 static int maccel_mode_set(const char *val, const struct kernel_param *kp) {
   unsigned int mode;
@@ -191,7 +313,7 @@ static int maccel_mode_set(const char *val, const struct kernel_param *kp) {
 
   if (error)
     return error;
-  if (mode > synchronous_gain)
+  if (mode > lut)
     return -EINVAL;
 
   mutex_lock(&maccel_param_lock);

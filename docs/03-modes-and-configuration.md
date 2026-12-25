@@ -12,6 +12,7 @@ mode never touches other modes' parameters.
 | 2 | `synchronous` | `synchronous` | S-curve in log-speed around `SYNC_SPEED` |
 | 3 | `no_accel` | `no-accel` | 1× (plus sens-mult/DPI only) |
 | 4 | `synchronous_gain` | `synchronous-gain` | Integrated S-curve (Raw Accel parity), LUT — alternative |
+| 5 | `lut` | — (sysfs only) | Custom user look-up table (≤128 points, linear interpolation, flat ends); prepared + precomputed slopes |
 
 ## Mode 0 — Linear (daily)
 
@@ -22,9 +23,11 @@ sens(v) = 1 + min(accel · (v-offset)² / v, cap-1)      v > offset
 Fresh preparations with `offset == 0` use the fast path `accel·v`.
 Params: `ACCEL`, `OFFSET`, `OUTPUT_CAP` (+0 = uncapped semantics upstream).
 
-**Daily profile (live, saved):** accel 0.15, offset 0, cap 3.9,
-sens-mult 0.65, input-dpi 1600 (G305), yx-ratio 1.0.
-Effective range at 1600 DPI: 0.41× low → 1.58× high.
+**Current daily live profile (restored after experiments):** Linear,
+accel 0.15, offset 0, cap 3.9, **sens-mult 0.62** (user-tuned), input-dpi
+1600 (G305), yx-ratio 1.0, MODE=0. Effective range at 1600 DPI: ~0.39×
+low → ~1.51× high. (The earlier 0.65 observation and 0.91 Windows-equivalent
+fit are kept below as reference.)
 
 ### Windows-EPP fitting (how the daily sens-mult was derived)
 
@@ -101,7 +104,7 @@ testing; `maccel get mode` always shows what's really running).
 
 **Gain-mode profiles evaluated (2026-12-22):**
 
-1. **Current live profile — Windows acceleration off, flat 1:1.**
+1. **Flat 1:1 evaluation profile (documented alternative; daily is Linear).**
    The user normally disables Enhance Pointer Precision on Windows, so the
    live mode-4 profile is set to reproduce a constant 1:1 response while
    still exercising Synchronous Gain:
@@ -135,6 +138,111 @@ sens-mult and the 0.625 DPI factor. The saved Linear profile is at
 `fedora/install.sh --with-cli` default now installs the gain-capable 0.7.0
 CLI): raw fixed-point (`2^32` = 1.0) or decimal writes to
 `/sys/module/maccel/parameters/{SYNC_GAIN_*,MODE}` — see root README.
+
+## Mode 5 — Custom LUT (look-up table)
+
+Integrated from the community `AlexanderVanDamme/maccel feature/lut-mode`
+fork, hardened for this tree. Sensitivity is read directly from a user
+table: input speed (normalized counts/ms at 1000 DPI) → **sensitivity
+multiplier**, linear interpolation between points, flat below the first and
+above the last point (same default "Flat / Limit" end behaviour as Custom
+Curve). Up to **128 points**. This is a separate mode; modes 0–4 are
+unchanged.
+
+### Configuration (sysfs; 0.7.0 CLI does not know mode 5)
+
+```bash
+P=/sys/module/maccel/parameters
+echo "0.0,10.0,50.0,500.0" > $P/LUT_X     # X = speeds (counts/ms @1000 DPI)
+echo "0.5,0.5,4.0,4.0"     > $P/LUT_Y     # Y = one sensitivity per X
+echo 5 > $P/MODE                          # select mode 5 (lut)
+cat $P/LUT_X $P/LUT_Y                     # read back raw fixed point
+# back to daily:
+echo 0 > $P/MODE
+echo > $P/LUT_X; echo > $P/LUT_Y          # clear table (empty = identity)
+```
+
+- **Value syntax:** the same as every maccel parameter — **decimals need a
+  dot** (`10.0` = 10.0, `0.5` = 0.5); a plain integer is raw fixed point
+  (`10` = 10/2³², `4294967296` = 1.0). Comma-separated, spaces allowed,
+  empty/blank clears the table (in which case mode 5 is identity 1.0).
+- **Validation / sanitization:** malformed tokens, more than 128 entries,
+  or negative-invalid decimals are rejected with `-EINVAL` and the previous
+  table is kept. Valid rows are clamped (X to `[0, 16384]`, Y to
+  `[0.01, 64]`), sorted by X, and rows closer than `0.0001` c/ms are
+  merged (later Y wins). This prevents negative/zero Y from freezing or
+  inverting the pointer, and keeps precomputed slopes finite.
+- **Prepared performance:** the sorted table, clamped Y values and
+  per-segment slopes are built in `synchronous`-style prepared config at
+  parameter-write time and published under the same seqlock; a report does
+  one bounded binary search (≤ 7 steps) + one multiply, no divide, no
+  allocation. Bench: **55.8 ns/report** prepared (Linear 58.4, gain 66.9 in
+  the same run).
+- **CLI caveat:** the installed upstream 0.7.0 CLI has no `lut` enum, so
+  `maccel set mode lut` is rejected and `maccel get mode` **misreports
+  mode 5 as Linear** (unknown ordinal falls back). While mode 5 is active,
+  verify via `cat $P/MODE` / `cat $P/LUT_X` / `cat $P/LUT_Y`, not
+  `maccel get mode`. Switching back with `echo 0 > $P/MODE` restores the
+  CLI-visible daily Linear profile.
+
+### Persisting a LUT profile across reboot
+
+The CLI writes reset scripts; raw sysfs writes do not, so create them
+yourself in `/var/opt/maccel/resets/` (udev replays `set_last_*_value.sh`
+alphabetically, so `LUT_*` run before `MODE`):
+
+```bash
+sudo tee /var/opt/maccel/resets/set_last_LUT_X_value.sh <<'EOF'
+echo "0.0,10.0,50.0,500.0" > /sys/module/maccel/parameters/LUT_X;
+EOF
+sudo tee /var/opt/maccel/resets/set_last_LUT_Y_value.sh <<'EOF'
+echo "0.5,0.5,4.0,4.0" > /sys/module/maccel/parameters/LUT_Y;
+EOF
+sudo tee /var/opt/maccel/resets/set_last_MODE_value.sh <<'EOF'
+echo 5 > /sys/module/maccel/parameters/MODE;
+EOF
+```
+
+(Leave `set_last_MODE_value.sh` writing `0` to return to Linear at boot.)
+
+### Importing a Custom Curve (mouseacceleration.com) profile
+
+From the Custom Curve user guide: its graph is **input velocity (X) →
+sensitivity multiplier (Y)** applied to each mouse input packet; the curve
+is a spline through up to 64 control points; offset/slope default to
+**Flat / Limit**; input metric is **Euclidean** by default and output
+normalization uses **Sensitivity**. Those match this LUT mode with
+Euclidean speed (`input_speed`), flat ends, and a direct Y multiplier.
+Custom Curve features not reproduced by this static LUT: velocity/output
+smoothing, Independent metric/bias, Dimension, angle snapping, hand-accel
+modulation, rules/profile hotkeys.
+
+Sampling a Custom Curve profile into `LUT_X`/`LUT_Y`:
+
+1. Sample its curve at several speeds — e.g. the offset and limit points
+   plus log/linear points between them — and write the samples to
+   `LUT_X`/`LUT_Y` (up to 128 points; more points = closer spline match).
+2. Align units with maccel's 1000-DPI normalization:
+   - maccel sees normalized speed `v_norm = v_raw * 1000 / input_dpi` and
+     outputs `raw * (1000/input_dpi) * sens_mult * LUT_Y(v_norm)`.
+   - For a Custom Curve profile whose Y is the desired raw-input
+     multiplier `S(v_raw)` at a mouse of `dpi`:
+     `LUT_X = v_raw * (1000/dpi)`, `LUT_Y = S(v_raw)`,
+     `input-dpi = dpi`, `sens-mult = dpi/1000` (e.g. `1.6` at 1600 DPI).
+     Then output multiplier = `(1000/dpi)·(dpi/1000)·S = S`.
+   - If Custom Curve is set to **Velocity: Inches/sec**, its X already
+     equals normalized counts/ms at 1000 DPI (`v_in_s * dpi / 1000 * 1000/dpi
+     = v_in_s`), so LUT_X is the inches/sec numbers directly.
+   - If Custom Curve **Output: Effective DPI** is used, convert to a
+     sensitivity multiplier first: `S = effective_dpi / dpi`.
+3. Set `input-dpi`, `sens-mult`, `MODE=5` as above and test with a small
+   movement; adjust `sens-mult` globally if you want a different overall
+   sensitivity without changing curve shape.
+
+(For a single mouse you can equivalently set `input-dpi = 1000`,
+`sens-mult = 1.0`, and use raw counts/ms as LUT_X; the normalized form
+above is recommended because it keeps the same table valid across DPI
+changes.)
 
 ## Common parameters
 

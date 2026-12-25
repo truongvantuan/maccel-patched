@@ -125,10 +125,11 @@ No oops, no divide error, output bounded. Buttons and wheel pass through.
 
 ### Test suite
 
-`make test` in `driver/`: 66 tests, all passing — upstream snapshot/guard
+`make test` in `driver/`: 76 tests, all passing — upstream snapshot/guard
 tests plus `tests/stability.test.c` (per-device isolation, zero/negative
 interval, DPI 0, cap < 1, negative accel, zero sens, huge input, bounded
-sensitivity), `tests/synchronous_gain.test.c`, and `tests/magnitude.test.c`.
+sensitivity), `tests/synchronous_gain.test.c`, `tests/magnitude.test.c`, and
+`tests/lut.test.c` (custom LUT mode 5).
 
 ### Cost per report (userspace bench, same headers)
 
@@ -138,8 +139,9 @@ sensitivity), `tests/synchronous_gain.test.c`, and `tests/magnitude.test.c`.
 | linear, 8x3 counts/ms | 193 ns | 109 ns | **55 ns** |
 | natural, 8x3 counts/ms | 228 ns | 153 ns | **96 ns** |
 | synchronous, 8x3 counts/ms | 420 ns | 341 ns | **232 ns** |
-| synchronous_gain, 8x3 counts/ms | — | — | **65 ns** |
-| total per report (linear) | ~260 ns | ~109 ns | **~55 ns (~79 % less)** |
+| synchronous_gain, 8x3 counts/ms | — | — | **65–67 ns** |
+| lut (mode 5), 8x3 counts/ms | — | — | **56 ns** |
+| total per report (linear) | ~260 ns | ~109 ns | **~55–58 ns (~78 % less)** |
 
 At 1000 Hz that is 0.005 % of one core; at 8000 Hz 0.044 %. The practical win
 is not CPU, it is that the hot path no longer depends on string contents and
@@ -191,12 +193,42 @@ sudo tee $P/MODE               <<< 4             # synchronous_gain
 sudo tee $P/MODE               <<< 0             # linear
 ```
 
-Current evaluation profile is flat 1:1 matching Windows acceleration-off:
+Evaluation profile (documented alternative; the live daily profile is
+Linear): flat 1:1 matching Windows acceleration-off:
 `maccel set all synchronous-gain 0.5 0.03 1.01 16384`, then
 `maccel set param sens-mult 1.616` at 1600 DPI. Exact fixed-point effective
 sensitivity is 1.0001 from 0.005–1000 counts/ms. Fits to Raw Accel Windows
 EPP (log-RMSE 0.031) and to the saved Linear daily curve (log-RMSE 0.048)
 are recorded in `docs/03-modes-and-configuration.md`.
+
+## Custom LUT (mode 5, alternative)
+
+Mode 5 maps normalized input speed (counts/ms at 1000 DPI) to a sensitivity
+multiplier through up to 128 user points, linearly interpolated, flat beyond
+both ends — useful for reproducing Custom Curve (mouseacceleration.com)
+curves. `LUT_X`/`LUT_Y` are comma-separated values (decimals need a dot;
+plain integers are raw fixed point, `2^32` == 1.0). Rows are clamped
+(X `[0,16384]`, Y `[0.01,64]`), sorted and merged at prepare time under the
+seqlock; empty table = identity; malformed or >128 entries are rejected.
+The installed 0.7.0 CLI does not know mode 5, so configure via sysfs:
+
+```bash
+P=/sys/module/maccel/parameters
+echo "0.0,10.0,50.0,500.0" > $P/LUT_X
+echo "0.5,0.5,4.0,4.0"     > $P/LUT_Y
+echo 5 > $P/MODE            # use `cat $P/MODE`, not `maccel get mode`, while in mode 5
+echo 0 > $P/MODE            # back to daily Linear
+```
+
+Importing a Custom Curve profile: set `input-dpi` to the real DPI, use
+`LUT_X = v_raw × (1000/dpi)` (or the inches/sec numbers directly if Custom
+Curve Velocity is set to Inches/sec), `LUT_Y` = Custom Curve sensitivity
+multiplier (`effective_dpi/dpi` if using Effective DPI output), and
+`sens-mult = dpi/1000`; then effective output multiplier = the Custom Curve
+value exactly. Flat ends match Offset/Slope Flat/Limit; smoothing,
+Dimension, angle snapping and hand-accel modulation are not part of the
+static LUT. Persistence requires manual reset scripts (see
+`docs/03-modes-and-configuration.md`).
 
 ## Build, install, uninstall
 
@@ -241,7 +273,7 @@ On Fedora, see `fedora/README.md` for the uninstall block.
 | Path | Contents |
 | --- | --- |
 | `driver/` | patched kernel module sources (upstream `main` + local changes) |
-| `driver/tests/` | upstream test suite + `stability.test.c` + `synchronous_gain.test.c` + `magnitude.test.c` (66 tests total) |
+| `driver/tests/` | upstream test suite + `stability.test.c` + `synchronous_gain.test.c` + `magnitude.test.c` + `lut.test.c` (76 tests total) |
 | `patches/00-local-changes.patch` | diff against upstream `main` |
 | `tests/uinput_isolation.c` | end-to-end two-mouse test (solo / interleaved / stress / buttons) |
 | `tests/bench.c` | per-report cost benchmark |
@@ -265,6 +297,8 @@ Every PR in `Gnarus-G/maccel` was reviewed against this tree:
 | #101 | Profiles support (closed draft) | Not integrated: unfinished feature |
 | #84 | Fix TUI graphs (closed) | Not applicable: the TUI is the upstream binary |
 | #72, #24, #11 | Cargo.lock / Motivity / HID parser | Obsolete or superseded |
+| fork `AlexanderVanDamme` `feature/lut-mode` | Custom LUT acceleration mode (not PR'd upstream) | **Integrated 2026-12-25 as mode 5**, hardened: clamped/sorted rows, prepared seqlock with precomputed slopes, comma-separated `LUT_X`/`LUT_Y`, empty = identity |
+| fork `l3afyb0y/paccel` | Full rewrite with frame aggregation/timing fallback | Frame aggregation **integrated** in our runtime; rewrite ABI/hot-path regressions not adopted |
 | all merged PRs | (listed as merged upstream) | Already present by basing on upstream `main` |
 
 Everything that was merged upstream is in this tree by construction; the open

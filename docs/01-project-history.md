@@ -328,3 +328,38 @@ Focused on the driver source against Fedora 45 + koon `7.4.0-59` fc46:
   kernel build clean with `-Wall -Wextra`; bench unchanged within noise
   (Linear prepared 57.2 ns, gain 66.0 ns); live probe 21.47, gain probe
   8.73, isolation + buttons PASS, profile byte-identical throughout.
+
+### Phase 11 — Community recommendations integrated (2026-12-25)
+
+- **Custom LUT mode integrated as mode 5** (`driver/accel/lut.h`, from
+  `AlexanderVanDamme/maccel feature/lut-mode`): up to 128 points, linear
+  interpolation, flat ends; new `LUT_X`/`LUT_Y` comma-separated params using
+  the existing fixed-point/decimal parser; rows clamped (X 0–16384, Y
+  0.01–64), sorted, near-duplicates merged, prepared in `prepare_accel_args_into`
+  with precomputed slopes and published under the seqlock. Hot path = bounded
+  binary search + one multiply (no divide). The build slot moved to static
+  `next_cached_args` so the ~3 KB prepared union stays off kernel stacks
+  (CONFIG_FRAME_WARN=2048 clean). Mode 5 appended after modes 0–4; all old
+  snapshots unchanged; CLI 0.7.0 does not know mode 5 (sysfs configuration;
+  `maccel get mode` misreports it, use sysfs MODE). LUT params validated
+  against malformed / >128 entries; empty table = identity.
+- **Multi-event frame aggregation** (from `l3afyb0y/paccel`): `maccel_runtime`
+  now sums every `REL_X`/`REL_Y` event in a `SYN_REPORT` frame (`sum_x/sum_y`),
+  keeps the first event's slot for output, and zeroes duplicate events so
+  compaction drops them. Single-event frames unchanged; live probes:
+  single40 = double20 = triple10 (`sum=3606 avg=60.10 out_events=60`),
+  cancel 20+(-20) = 0 movement; previously earlier same-axis events passed
+  through raw.
+- **Mouseacceleration.com Custom Curve guide mapped**: documented that LUT_Y
+  is the curve's sensitivity multiplier, LUT_X is normalized counts/ms at
+  1000 DPI; flat ends match Offset/Slope Flat/Limit; Euclidean metric matches
+  `input_speed`; conversion formula (`LUT_X = v_raw·1000/dpi`, `sens-mult =
+  dpi/1000`) and persistence reset scripts documented in
+  [03](03-modes-and-configuration.md); profile hotkeys/smoothing/dimension
+  features are outside the static LUT.
+- Tests **76/76** at 64-bit (10 new LUT tests; LUT 10/10 + gain 9/9 at
+  32-bit); kernel build warning-free on `7.4.0-59…74g`; DKMS installed for
+  `74d/74e/74g`; live LUT/probe/profile checks passed; bench LUT prepared
+  55.8 ns (Linear 58.4, gain 66.9 in same run); docs + patch regenerated.
+  Not adopted from forks: paccel wholesale rewrite, classic PR #113 as-is,
+  Nix module fixes (no Nix packaging), SouthPenguinJay hacks/leaked key.

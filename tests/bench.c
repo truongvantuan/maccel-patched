@@ -55,6 +55,18 @@ static struct accel_args make_args(enum accel_mode mode) {
         .motivity = fpt_rconst(1.5),
         .sync_speed = fpt_fromint(32)};
     break;
+  case lut:
+    LUT_TABLE_X[0] = fpt_rconst(0);
+    LUT_TABLE_Y[0] = fpt_rconst(0.5);
+    LUT_TABLE_X[1] = fpt_rconst(10);
+    LUT_TABLE_Y[1] = fpt_rconst(0.75);
+    LUT_TABLE_X[2] = fpt_rconst(50);
+    LUT_TABLE_Y[2] = fpt_rconst(1.5);
+    LUT_TABLE_X[3] = fpt_rconst(500);
+    LUT_TABLE_Y[3] = fpt_rconst(2.5);
+    LUT_COUNT_X = 4;
+    LUT_COUNT_Y = 4;
+    break;
   default:
     break;
   }
@@ -143,6 +155,7 @@ int main(void) {
    * on every call, which the kernel path never does. */
   report("synchronous_gain, prepared",
          measure_prepared(make_args(synchronous_gain), 8, 3));
+  report("lut, prepared", measure_prepared(make_args(lut), 8, 3));
   printf("(sink %lld)\n", (long long)sink);
   return 0;
 }
