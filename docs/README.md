@@ -27,6 +27,7 @@ done alongside it on the same machine (HP EliteDesk 405 G6).
 | [07-upstream-pr-triage.md](07-upstream-pr-triage.md) | Every upstream PR reviewed; decisions for #119, #127, others |
 | [08-rollback-and-troubleshooting.md](08-rollback-and-troubleshooting.md) | Rollback snapshot, restore procedure, common problems |
 | [09-decisions-and-known-limits.md](09-decisions-and-known-limits.md) | Key decisions, rejected options, and known limitations |
+| [10-community-forks-review.md](10-community-forks-review.md) | 2026-12-25 survey of all 23 upstream forks/branches: LUT mode, paccel rewrite, classic accel, Nix fixes, security findings |
 
 The root [README.md](../README.md) remains the short user-facing overview;
 `fedora/README.md` holds Fedora install details. This folder is the complete
