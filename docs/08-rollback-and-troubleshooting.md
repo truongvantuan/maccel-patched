@@ -104,7 +104,7 @@ Then generate a `restore.sh` that writes the `KEY=value` lines back
 | TUI blocks `modprobe -r` | TUI holds `/dev/maccel` | Close the TUI first |
 | Writing params denied | Not in `maccel` group | `sudo usermod -aG maccel $USER`, re-login |
 | `MODE=6` write fails | By design (modes 0–5 only) | — |
-| `maccel get mode` shows Linear while mode 5 is active | 0.7.0 CLI lacks the LUT variant and falls back on ordinal 5 | Read `cat /sys/module/maccel/parameters/MODE`; restore with `echo 0 > …/MODE` |
+| `maccel get mode` shows Linear while mode 5 is active | Stock 0.6.0/0.7.0 CLI lacks the LUT variant and falls back on ordinal 5 (the locally patched CLI installed by `--with-cli` shows "Look-up Table") | Use `maccel set/get lut-x`/`lut-y` with the patched CLI, or read/restore sysfs MODE with `echo 0 > …/MODE` |
 | LUT configured but mouse stopped / unchanged | Check `LUT_X`/`LUT_Y` counts and units; remember plain integers are raw fixed point (`10` ≠ 10.0) and Y is a multiplier clamped positive | Use decimals with "." or raw `value×2^32`; empty table = identity; see [03](03-modes-and-configuration.md) |
 
 ## Verification one-liners

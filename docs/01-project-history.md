@@ -340,9 +340,14 @@ Focused on the driver source against Fedora 45 + koon `7.4.0-59` fc46:
   binary search + one multiply (no divide). The build slot moved to static
   `next_cached_args` so the ~3 KB prepared union stays off kernel stacks
   (CONFIG_FRAME_WARN=2048 clean). Mode 5 appended after modes 0–4; all old
-  snapshots unchanged; CLI 0.7.0 does not know mode 5 (sysfs configuration;
-  `maccel get mode` misreports it, use sysfs MODE). LUT params validated
-  against malformed / >128 entries; empty table = identity.
+  snapshots unchanged. **CLI support added**: `patches/01-cli-lut.patch`
+  (applied by `fedora/install.sh --with-cli` after copying this driver's
+  headers) adds `set mode lut`, `set/get lut-x`, `set/get lut-y`,
+  `set all lut` hint, LUT TUI tab; reset scripts written automatically.
+  Patched CLI live round-trip passed and old modes 4/0 still work; stock
+  0.7.0 backup at `/usr/local/bin/maccel-0.7.0-stock.bak` still needs sysfs
+  for mode 5. LUT params validated against malformed / >128 entries; empty
+  table = identity.
 - **Multi-event frame aggregation** (from `l3afyb0y/paccel`): `maccel_runtime`
   now sums every `REL_X`/`REL_Y` event in a `SYN_REPORT` frame (`sum_x/sum_y`),
   keeps the first event's slot for output, and zeroes duplicate events so

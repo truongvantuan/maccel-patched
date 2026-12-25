@@ -120,13 +120,34 @@ echo "1.0,abc" > LUT_Y -> -EINVAL      (old table preserved)
 | Gain Windows-fitted (0.7/0.7/2.1/3, sens 1.91, DPI 1600) | 31.43 | 31.9 | Curve fit confirmed live |
 | Daily Linear restored (sens 0.65, DPI 1600) | 22.40 | ≈23 | Post-rollback sanity |
 
-### CLI 0.7.0 round-trip (live)
+### CLI 0.7.0 round-trip (stock PR #119 binary, live)
 
 `set param sync-gain-smooth 0.6` → sysfs `2576980378` (exact), reset script
 written; `set mode synchronous-gain` → sysfs MODE=4, `get mode` reads back
 the gain curve; `set all synchronous-gain 1.0 0.5 1.5 5.0` → defaults;
 `set mode linear` → daily profile intact. All demo changes reverted
 (reset-script md5s identical to originals).
+
+### Local patched CLI 0.7.0 LUT round-trip (2026-12-25)
+
+Cargo workspace tests passed (`cargo test --all`: 6 tests) and release build
+installed via `fedora/install.sh --with-cli` (log: "applied local CLI LUT
+patch", `maccel-cli 0.7.0`; stock backup `/usr/local/bin/maccel-0.7.0-stock.bak`).
+Live:
+- `maccel set lut-x "0.0,10.0,50.0,500.0"` → `get lut-x` =
+  `0,42949672960,214748364800,2147483648000`; `maccel set lut-y
+  "0.5,0.5,4.0,4.0"` → `get lut-y` =
+  `2147483648,2147483648,17179869184,17179869184`.
+- Reset scripts created with kernel-normalized raw tables:
+  `echo "0,42949672960,..." > .../LUT_X;` and same for LUT_Y.
+- `maccel set mode lut` → sysfs MODE=5; `maccel get mode` →
+  `Look-up Table` + common params + note to use `get lut-x`/`get lut-y`.
+- `maccel set all lut` → prints hint; `maccel get all lut` → note + common.
+- Old modes: `set mode synchronous-gain` → MODE=4, `get mode` gain values;
+  `set mode linear` → MODE=0; `get all synchronous-gain` / `get all linear`
+  still work.
+- Restored LUT_X/Y empty, MODE=0, reset dir backup restored: old sysfs diff
+  identical, 7 reset scripts md5 OK, CLI `get mode` Linear.
 
 ## Benchmarks (`tests/bench.c`, Zen 2 / G305 machine, 2M iterations)
 

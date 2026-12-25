@@ -280,8 +280,10 @@ script generates them under `/var/lib/dkms/` or user-chosen path).
   wins), precomputes segment slopes into the prepared configuration under
   the existing seqlock, comma-separated decimal/raw params with invalid and
   >128 rejection, empty table identity, 10 unit tests + live sysfs/probe
-  tests. Hot path 55.8 ns prepared. CLI limitation documented (sysfs only
-  for mode 5). 0.7.0 `maccel get mode` misreports mode 5 as Linear.
+  tests. Hot path 55.8 ns prepared. **CLI support added** via
+  `patches/01-cli-lut.patch` applied by `fedora/install.sh --with-cli`
+  (`set mode lut`, `set/get lut-x|lut-y`, LUT TUI tab, automatic reset
+  scripts; stock 0.7.0 remains sysfs-only and is backed up).
 - **Frame aggregation — integrated** in `driver/mouse_move.h` /
   `input_handler.h` / `accel_k.h`: `sum_x`/`sum_y` per frame, first event
   slot for output, duplicate zeroing dropped by compaction; live

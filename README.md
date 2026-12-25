@@ -11,8 +11,10 @@ with more than one pointing device. This tree carries those upstream fixes plus
 a set of local stability and parameter-validation patches, packaged as a DKMS
 module so it rebuilds on every kernel update.
 
-The CLI/TUI binary is unchanged (upstream 0.6.0); the sysfs ABI is identical, so
-`maccel`, `maccel set`, the TUI and the saved profiles all keep working.
+The sysfs ABI is identical, so saved profiles and reset scripts keep working.
+The installed CLI/TUI is upstream PR #119's 0.7.0 branch plus a local patch
+(`patches/01-cli-lut.patch`, applied by `fedora/install.sh --with-cli`) that
+adds Synchronous Gain and Custom LUT commands (`lut-x`/`lut-y`/`mode lut`).
 
 ## What is wrong with stock 0.6.0
 
@@ -210,14 +212,26 @@ curves. `LUT_X`/`LUT_Y` are comma-separated values (decimals need a dot;
 plain integers are raw fixed point, `2^32` == 1.0). Rows are clamped
 (X `[0,16384]`, Y `[0.01,64]`), sorted and merged at prepare time under the
 seqlock; empty table = identity; malformed or >128 entries are rejected.
-The installed 0.7.0 CLI does not know mode 5, so configure via sysfs:
+The locally patched 0.7.0 CLI (installed by `fedora/install.sh --with-cli`;
+stock backup at `/usr/local/bin/maccel-0.7.0-stock.bak`) supports LUT
+directly and persists reset scripts automatically:
+
+```bash
+maccel set lut-x "0.0,10.0,50.0,500.0"
+maccel set lut-y "0.5,0.5,4.0,4.0"
+maccel get lut-x                 # raw fixed-point readback
+maccel set mode lut              # MODE=5; maccel get mode -> Look-up Table
+maccel set mode linear           # back to daily Linear
+```
+
+Sysfs remains available (including with the stock 0.7.0 CLI):
 
 ```bash
 P=/sys/module/maccel/parameters
 echo "0.0,10.0,50.0,500.0" > $P/LUT_X
 echo "0.5,0.5,4.0,4.0"     > $P/LUT_Y
-echo 5 > $P/MODE            # use `cat $P/MODE`, not `maccel get mode`, while in mode 5
-echo 0 > $P/MODE            # back to daily Linear
+echo 5 > $P/MODE
+echo 0 > $P/MODE
 ```
 
 Importing a Custom Curve profile: set `input-dpi` to the real DPI, use
@@ -227,8 +241,9 @@ multiplier (`effective_dpi/dpi` if using Effective DPI output), and
 `sens-mult = dpi/1000`; then effective output multiplier = the Custom Curve
 value exactly. Flat ends match Offset/Slope Flat/Limit; smoothing,
 Dimension, angle snapping and hand-accel modulation are not part of the
-static LUT. Persistence requires manual reset scripts (see
-`docs/03-modes-and-configuration.md`).
+static LUT. With the patched CLI, reset scripts are written automatically;
+for raw sysfs writes create `set_last_LUT_X_value.sh`/`set_last_LUT_Y_value.sh`
+manually (see `docs/03-modes-and-configuration.md`).
 
 ## Build, install, uninstall
 

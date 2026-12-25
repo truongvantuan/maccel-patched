@@ -84,7 +84,7 @@ interpolation + one divide; speeds below 2⁻³ c/ms return a precomputed
 constant, and speeds above 2⁹ c/ms use an overflow-safe linear extrapolation.
 Sanitization caps `SYNC_GAIN_SPEED`/`SYNC_SPEED` at 16384 counts/ms.
 
-**Configuring (CLI 0.7.0 installed at `/usr/bin/maccel`):**
+**Configuring (locally patched CLI 0.7.0 installed at `/usr/bin/maccel`):**
 
 ```bash
 maccel set all synchronous-gain <GAMMA> <SMOOTH> <MOTIVITY> <SYNC_SPEED>
@@ -149,14 +149,29 @@ above the last point (same default "Flat / Limit" end behaviour as Custom
 Curve). Up to **128 points**. This is a separate mode; modes 0–4 are
 unchanged.
 
-### Configuration (sysfs; 0.7.0 CLI does not know mode 5)
+### Configuration — patched CLI (installed) or sysfs
+
+```bash
+maccel set lut-x "0.0,10.0,50.0,500.0"   # X = speeds (counts/ms @1000 DPI)
+maccel set lut-y "0.5,0.5,4.0,4.0"       # Y = one sensitivity per X
+maccel get lut-x                         # raw fixed-point readback
+maccel get lut-y
+maccel set mode lut                      # MODE=5 (writes MODE reset script)
+maccel get mode                          # -> Look-up Table
+maccel set mode linear                   # back to daily Linear
+```
+
+The local CLI patch (`patches/01-cli-lut.patch`, applied automatically by
+`fedora/install.sh --with-cli`) adds `lut` mode, `set/get lut-x/lut-y`,
+`set all lut` (hint), and a LUT tab in the TUI. It writes reset scripts for
+`LUT_X`, `LUT_Y`, and `MODE` automatically. Stock 0.7.0 CLI backups lack
+this support (sysfs fallback below follows the same wire format):
 
 ```bash
 P=/sys/module/maccel/parameters
-echo "0.0,10.0,50.0,500.0" > $P/LUT_X     # X = speeds (counts/ms @1000 DPI)
-echo "0.5,0.5,4.0,4.0"     > $P/LUT_Y     # Y = one sensitivity per X
-echo 5 > $P/MODE                          # select mode 5 (lut)
-cat $P/LUT_X $P/LUT_Y                     # read back raw fixed point
+echo "0.0,10.0,50.0,500.0" > $P/LUT_X
+echo "0.5,0.5,4.0,4.0"     > $P/LUT_Y
+echo 5 > $P/MODE
 # back to daily:
 echo 0 > $P/MODE
 echo > $P/LUT_X; echo > $P/LUT_Y          # clear table (empty = identity)
@@ -178,18 +193,22 @@ echo > $P/LUT_X; echo > $P/LUT_Y          # clear table (empty = identity)
   one bounded binary search (≤ 7 steps) + one multiply, no divide, no
   allocation. Bench: **55.8 ns/report** prepared (Linear 58.4, gain 66.9 in
   the same run).
-- **CLI caveat:** the installed upstream 0.7.0 CLI has no `lut` enum, so
-  `maccel set mode lut` is rejected and `maccel get mode` **misreports
-  mode 5 as Linear** (unknown ordinal falls back). While mode 5 is active,
-  verify via `cat $P/MODE` / `cat $P/LUT_X` / `cat $P/LUT_Y`, not
-  `maccel get mode`. Switching back with `echo 0 > $P/MODE` restores the
-  CLI-visible daily Linear profile.
+- **CLI support:** the installed CLI is the locally patched 0.7.0
+  (`patches/01-cli-lut.patch`) and handles mode 5, `lut-x`/`lut-y`, and LUT
+  reset scripts. The stock backup `/usr/local/bin/maccel-0.7.0-stock.bak`
+  (and `/usr/local/bin/maccel-0.6.0.bak`) lack the LUT variant: with those,
+  `set mode lut` is rejected and `get mode` falls back to Linear for
+  ordinal 5; use sysfs `MODE` in that case.
 
 ### Persisting a LUT profile across reboot
 
-The CLI writes reset scripts; raw sysfs writes do not, so create them
-yourself in `/var/opt/maccel/resets/` (udev replays `set_last_*_value.sh`
-alphabetically, so `LUT_*` run before `MODE`):
+The patched CLI's `set lut-x`, `set lut-y` and `set mode lut` write
+`set_last_LUT_X_value.sh`, `set_last_LUT_Y_value.sh` and
+`set_last_MODE_value.sh` automatically (verified live; script contains the
+kernel-normalized raw table in quotes). Raw sysfs writes do not update reset
+scripts; in that case create them yourself in `/var/opt/maccel/resets/`
+(udev replays `set_last_*_value.sh` alphabetically, so `LUT_*` run before
+`MODE`):
 
 ```bash
 sudo tee /var/opt/maccel/resets/set_last_LUT_X_value.sh <<'EOF'

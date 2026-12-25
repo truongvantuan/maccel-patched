@@ -90,7 +90,7 @@ sleep 0.5
 cat /sys/module/maccel/version
 
 if [[ ${with_cli} -eq 1 ]]; then
-  echo "== CLI/TUI from upstream source (Synchronous Gain capable)"
+  echo "== CLI/TUI from upstream source (Synchronous Gain + LUT via local patch)"
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   # Upstream main is still 0.6.0 and cannot select driver mode 4. Build PR
@@ -102,6 +102,20 @@ if [[ ${with_cli} -eq 1 ]]; then
     echo "warning: could not fetch ${cli_ref}; using upstream main (mode 4" >&2
     echo "         will need sysfs configuration instead of the CLI)" >&2
     git clone --depth 1 https://github.com/Gnarus-G/maccel "${tmp}/maccel"
+  fi
+  # Compile the CLI's embedded C FFI against this driver's headers (so the
+  # AccelMode/AccelParams ABI includes mode 5) and add the local LUT CLI patch:
+  # mode lut + `set/get lut-x`, `set/get lut-y`, `set all lut`, LUT TUI tab.
+  rm -rf "${tmp}/maccel/driver"
+  cp -r "${repo}/driver" "${tmp}/maccel/driver"
+  if [[ -f "${repo}/patches/01-cli-lut.patch" ]]; then
+    if git -C "${tmp}/maccel" apply --whitespace=nowarn \
+        "${repo}/patches/01-cli-lut.patch"; then
+      echo "applied local CLI LUT patch"
+    else
+      echo "warning: could not apply CLI LUT patch; building stock CLI" >&2
+      echo "         (mode 5 and LUT_X/LUT_Y will then need sysfs)" >&2
+    fi
   fi
   ( cd "${tmp}/maccel" && cargo build --release --bin maccel )
   install -Dm755 "${tmp}/maccel/target/release/maccel" /usr/bin/maccel

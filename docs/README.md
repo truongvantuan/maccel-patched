@@ -20,7 +20,7 @@ done alongside it on the same machine (HP EliteDesk 405 G6).
 | --- | --- |
 | [01-project-history.md](01-project-history.md) | Full chronology, commit by commit, and session-by-session summary |
 | [02-architecture-and-driver.md](02-architecture-and-driver.md) | Driver architecture, hot path, per-device runtime, parameter layer, sanitization |
-| [03-modes-and-configuration.md](03-modes-and-configuration.md) | All five modes, math, parameters, CLI/sysfs usage, Windows-EPP fitting |
+| [03-modes-and-configuration.md](03-modes-and-configuration.md) | All six modes (incl. Custom LUT mode 5), math, parameters, CLI/sysfs usage, Custom Curve mapping, Windows-EPP fitting |
 | [04-fedora-deployment.md](04-fedora-deployment.md) | Fedora install, DKMS, Secure Boot, udev/boot persistence, CLI builds |
 | [05-system-optimization.md](05-system-optimization.md) | Fedora/GNOME desktop tuning done alongside (kernel, BORE, tuned, network, cleanup) |
 | [06-testing-and-benchmarks.md](06-testing-and-benchmarks.md) | Test suites, live uinput tests, benchmarks, and measured numbers |
@@ -56,10 +56,13 @@ pointer is a real risk.
   outputs unchanged by every integration/optimization.
 - New 2026-12-25 (community recommendations): **custom LUT mode 5**
   (`LUT_X`/`LUT_Y` comma-separated params, up to 128 points, clamped/sorted,
-  prepared seqlock with precomputed slopes; `LUT_X`/`LUT_Y`/`MODE=5` via
-  sysfs since 0.7.0 CLI lacks LUT) and **multi-event frame aggregation**
-  (`sum_x/sum_y` per SYN_REPORT in the per-device runtime). LUT bench 55.8 ns;
-  single40 = double20 = triple10 live output, cancel 20+(-20) = 0.
+  prepared seqlock with precomputed slopes) and **multi-event frame
+  aggregation** (`sum_x/sum_y` per SYN_REPORT in the per-device runtime).
+  **CLI support** via local `patches/01-cli-lut.patch` applied by
+  `fedora/install.sh --with-cli` (`set mode lut`, `set/get lut-x|lut-y`, LUT
+  TUI tab, automatic reset scripts; stock 0.7.0 backup still sysfs-only).
+  LUT bench 55.8 ns; single40 = double20 = triple10 live output, cancel
+  20+(-20) = 0.
 - Live mouse: daily **Linear** profile restored after the gain experiments
   (accel 0.15, offset 0, output-cap 3.9, sens-mult 0.62, 1600 DPI); gain
   parameters at defaults. Synchronous Gain (mode 4) remains available; the
@@ -100,9 +103,11 @@ pointer is a real risk.
   updates applied, PSI-io false positive traced to amdgpu flip waits.
   Note: `/etc/selinux/config` is currently `SELINUX=disabled` (set
   2026-12-17) — not changed by this work; restore `enforcing` if desired.
-- CLI: PR #119-built 0.7.0 CLI installed at `/usr/bin/maccel` (0.6.0 binary
-  backed up at `/usr/local/bin/maccel-0.6.0.bak`) so mode 4 is configurable
-  through the CLI.
+- CLI: locally patched 0.7.0 (PR #119 branch + `patches/01-cli-lut.patch`)
+  installed at `/usr/bin/maccel`, supporting modes 0–5, `lut-x`/`lut-y`, and
+  automatic reset scripts. Stock binaries backed up at
+  `/usr/local/bin/maccel-0.6.0.bak` and
+  `/usr/local/bin/maccel-0.7.0-stock.bak`.
 - Desktop (same sessions): BORE scheduler adopted (scx_lavd unit kept but
   disabled), custom tuned `desktop-performance` profile, BBR+fq, Wi-Fi/USB
   power-save off, guest-agent and error-source packages removed, full dev

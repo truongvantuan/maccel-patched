@@ -17,13 +17,19 @@ cd ~/maccel-cachy
 Arch binary shipped in the local `.pkg.tar.zst` is glibc-linked against Arch's
 newer glibc and will not run on Fedora; build it there instead.
 
-The installer now builds the CLI from upstream PR #119's branch
+The installer builds the CLI from upstream PR #119's branch
 (`feat/78-synchronous-gain`, reports 0.7.0) by default, because upstream
-`main` is still 0.6.0 and cannot select the driver's mode 4 (Synchronous
-Gain). Its sysfs names and mode ordinal 4 match this driver exactly. To
-force upstream `main` instead, run `MACCEL_CLI_REF=main ./fedora/install.sh
---with-cli`. Without the 0.7.0 CLI, gain mode remains configurable through
-sysfs (see the main README's Synchronous Gain section).
+`main` is still 0.6.0 and cannot select mode 4 (Synchronous Gain). It then
+copies this repo's `driver/` over the clone so the CLI's embedded C FFI uses
+the same LUT-capable ABI and applies `patches/01-cli-lut.patch` (mode `lut`,
+`set/get lut-x`, `set/get lut-y`, `set all lut`, LUT TUI tab). With the
+patch, `maccel set mode lut` works, `maccel get mode` reports "Look-up
+Table", and `set lut-x/y` persist reset scripts automatically. If the patch
+cannot apply (upstream branch changed), the script warns and builds the
+stock 0.7.0 CLI; mode 5 then needs sysfs (see docs/03). To force upstream
+`main` (0.6.0) instead, run `MACCEL_CLI_REF=main ./fedora/install.sh
+--with-cli`. Stock CLI backups: `/usr/local/bin/maccel-0.6.0.bak`,
+`/usr/local/bin/maccel-0.7.0-stock.bak`.
 
 The installer only requests `kernel-devel-<running>` when
 `/lib/modules/<running>/build` is absent (custom koon kernels already have

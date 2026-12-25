@@ -12,7 +12,7 @@
 | Mode 5 LUT | Appended as 5; LUT from community fork, hardened (clamps, sort/merge, prepared seqlock, precomputed slopes, comma params) | Custom Curve-style curves; doesn't shift 0–4; hot path 55.8 ns; empty = identity |
 | Frame aggregation | Sum all REL_X/Y per SYN_REPORT in runtime; zero duplicates; aggregate once | Fixes earlier same-axis events bypassing curve; single-event behavior unchanged |
 | Mode 4 integration style | Port math, not merge PR | PR conflicts, assumes old charp params, untested install path; local port is clamped, seqlocked, live-verified |
-| CLI for mode 4 | PR-built 0.7.0 binary installed, and `fedora/install.sh --with-cli` now builds it by default; 0.6.0 backed up | Only CLI that can drive mode 4; sysfs names match this driver; `MACCEL_CLI_REF=main` remains an escape hatch |
+| CLI for modes 4/5 | PR-built 0.7.0 binary with local `patches/01-cli-lut.patch` (applied by `fedora/install.sh --with-cli` after copying our driver headers); stock 0.7.0/0.6.0 backed up in `/usr/local/bin` | Only CLI that can drive gain + LUT; `lut-x`/`lut-y` commands and reset scripts; `MACCEL_CLI_REF=main` remains an escape hatch (stock CLI, sysfs for modes 4/5) |
 | Daily mouse profile | Saved Linear, sens-mult 0.65 (user-tuned); live switched to flat 1:1 Synchronous Gain (0.5/0.03/1.01/16384, sens-mult 1.616) on 2026-12-22 | User wants Windows with acceleration disabled feel in the new mode; exact fixed-point effective sensitivity 1.0001 from 0.005–1000 c/ms; Linear restored in one command from fresh backup `20261222-101331-linear-pre-gain` |
 | Windows EPP reference | Raw Accel default EPP velocity points: (1.505,0.8555), (4.375,3.3097), (13.51,15.1748), (140,354.7027) | Documented accelerated fit log-RMSE 0.031 over 0.05–300 c/ms; not live because user disables Windows acceleration |
 | Flat gain profile | motivity 1.01, sync-speed 16384, gamma 0.5, smooth 0.03, sens-mult 1.616 | Uses Synchronous Gain's sanitized floor (1/1.01) far below sync speed; exactly cancels 1000/1600 DPI scaling for 1:1 raw response |
@@ -46,12 +46,15 @@
 
 ## Known limits
 
-- **LUT mode (5) has no CLI support:** installed 0.7.0 CLI only knows modes
-  0–4; configure `LUT_X`/`LUT_Y`/`MODE=5` via sysfs (comma-separated decimals
-  or raw fixed point) and persist with manual reset scripts. `maccel get mode`
-  misreports mode 5 as Linear — read sysfs MODE directly. The LUT is linear
-  interpolation between sampled points (≤128), flat above/below; it does not
-  implement Custom Curve splines/smoothing/dimension/hotkeys.
+- **Stock upstream CLIs lack LUT (mode 5):** the installed local patched
+  0.7.0 CLI supports `set mode lut`, `set/get lut-x|lut-y`, LUT reset
+  scripts and displays "Look-up Table". Stock 0.6.0/0.7.0 binaries
+  (`/usr/local/bin/maccel-0.6.0.bak`, `maccel-0.7.0-stock.bak`) still need
+  sysfs and misreport mode 5 via `get mode`; if `patches/01-cli-lut.patch`
+  fails to apply after an upstream rebase, the installer warns and builds
+  stock 0.7.0. The LUT is linear interpolation between sampled points
+  (≤128), flat above/below; it does not implement Custom Curve
+  smoothing/dimension/angle snapping/hand-accel modulation/hotkeys.
 - **CLI split:** upstream `main`'s 0.6.0 CLI/TUI cannot select mode 4;
   `fedora/install.sh --with-cli` now builds the PR #119 0.7.0 branch by
   default (with `MACCEL_CLI_REF=main` to opt out). Until upstream releases
