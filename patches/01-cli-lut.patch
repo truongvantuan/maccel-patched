@@ -265,10 +265,37 @@ index 4377ba7..da8c0f6 100644
              }
          },
 diff --git a/crates/core/src/context.rs b/crates/core/src/context.rs
-index b8f2187..00d7fe6 100644
+index b8f2187..654188c 100644
 --- a/crates/core/src/context.rs
 +++ b/crates/core/src/context.rs
-@@ -107,6 +107,16 @@ impl<PS: ParamStore> TuiContext<PS> {
+@@ -76,6 +76,26 @@ impl<PS: ParamStore> TuiContext<PS> {
+         }
+     }
+ 
++    /// Refresh the userspace LUT tables from sysfs so the TUI graph uses the
++    /// live look-up tables instead of the empty-table default.
++    pub fn refresh_lut_tables(&self) -> anyhow::Result<()> {
++        fn read_table(store: &impl ParamStore, name: &'static str) -> Vec<i64> {
++            store
++                .get_raw(name)
++                .unwrap_or_default()
++                .split(',')
++                .filter_map(|token| token.trim().parse::<i64>().ok())
++                .collect()
++        }
++
++        let hx = read_table(&self.parameter_store, "LUT_X");
++        let hy = read_table(&self.parameter_store, "LUT_Y");
++        let vx = read_table(&self.parameter_store, "LUT_VX");
++        let vy = read_table(&self.parameter_store, "LUT_VY");
++        crate::set_lut_tables(&hx, &hy, &vx, &vy);
++        Ok(())
++    }
++
+     pub fn params_snapshot(&self) -> AllParamArgs {
+         macro_rules! get {
+             ($param_tag:tt) => {{
+@@ -107,6 +127,16 @@ impl<PS: ParamStore> TuiContext<PS> {
              sync_gain_motivity: get!(SyncGainMotivity),
              sync_gain_speed: get!(SyncGainSpeed),
              angle_rotation: get!(AngleRotation),
@@ -285,7 +312,7 @@ index b8f2187..00d7fe6 100644
          }
      }
  }
-@@ -148,7 +158,7 @@ impl<PS: ParamStore> ContextRef<PS> {
+@@ -148,7 +178,7 @@ impl<PS: ParamStore> ContextRef<PS> {
          self.inner.borrow()
      }
  
@@ -294,6 +321,59 @@ index b8f2187..00d7fe6 100644
          self.inner.deref().borrow_mut()
      }
  }
+diff --git a/crates/core/src/lib.rs b/crates/core/src/lib.rs
+index 29d1d49..07f269f 100644
+--- a/crates/core/src/lib.rs
++++ b/crates/core/src/lib.rs
+@@ -7,5 +7,6 @@ mod sens_fns;
+ 
+ pub use context::*;
+ pub use libmaccel::fixedptc;
++pub use libmaccel::set_lut_tables;
+ pub use params::*;
+ pub use sens_fns::*;
+diff --git a/crates/core/src/libmaccel.rs b/crates/core/src/libmaccel.rs
+index e310bf0..9b21bfd 100644
+--- a/crates/core/src/libmaccel.rs
++++ b/crates/core/src/libmaccel.rs
+@@ -80,6 +80,17 @@ mod c_libmaccel {
+         pub fn sensitivity_rs(speed_in: fixedptc::Fpt, args: AccelParams) -> Vector;
+     }
+ 
++    unsafe extern "C" {
++        pub fn maccel_rs_set_lut_tables(
++            hx: *const i64,
++            hy: *const i64,
++            hcount: u32,
++            vx: *const i64,
++            vy: *const i64,
++            vcount: u32,
++        );
++    }
++
+     unsafe extern "C" {
+         pub fn fpt_to_str(num: fixedptc::Fpt) -> *const c_char;
+         pub fn str_to_fpt(string: *const c_char) -> fixedptc::Fpt;
+@@ -89,3 +100,19 @@ mod c_libmaccel {
+ }
+ 
+ pub use c_libmaccel::sensitivity_rs;
++
++/// Replace the userspace LUT tables used by `sensitivity_rs()`.
++pub fn set_lut_tables(hx: &[i64], hy: &[i64], vx: &[i64], vy: &[i64]) {
++    let hcount = hx.len().min(hy.len()).min(i64::MAX as usize) as u32;
++    let vcount = vx.len().min(vy.len()).min(i64::MAX as usize) as u32;
++    unsafe {
++        c_libmaccel::maccel_rs_set_lut_tables(
++            hx.as_ptr(),
++            hy.as_ptr(),
++            hcount,
++            vx.as_ptr(),
++            vy.as_ptr(),
++            vcount,
++        );
++    }
++}
 diff --git a/crates/core/src/params.rs b/crates/core/src/params.rs
 index 19cf1c8..d177a98 100644
 --- a/crates/core/src/params.rs
@@ -531,7 +611,7 @@ index 19cf1c8..d177a98 100644
  
      Ok(())
 diff --git a/crates/core/src/persist.rs b/crates/core/src/persist.rs
-index 0e48843..543d7ac 100644
+index 0e48843..7323525 100644
 --- a/crates/core/src/persist.rs
 +++ b/crates/core/src/persist.rs
 @@ -10,8 +10,9 @@ use anyhow::{Context, anyhow};
@@ -546,7 +626,20 @@ index 0e48843..543d7ac 100644
      },
  };
  
-@@ -32,8 +33,12 @@ impl ParamStore for SysFsStore {
+@@ -21,6 +22,12 @@ pub trait ParamStore: Debug {
+ 
+     fn set_current_accel_mode(&mut self, mode: AccelMode) -> anyhow::Result<()>;
+     fn get_current_accel_mode(&self) -> anyhow::Result<AccelMode>;
++
++    /// Read a raw sysfs parameter (used for comma-separated LUT tables).
++    fn get_raw(&self, name: &'static str) -> anyhow::Result<String> {
++        let _ = name;
++        anyhow::bail!("raw parameter reads are not supported by this store")
++    }
+ }
+ 
+ const SYS_MODULE_PATH: &str = "/sys/module/maccel";
+@@ -32,8 +39,12 @@ impl ParamStore for SysFsStore {
      fn set(&mut self, param: Param, value: f64) -> anyhow::Result<()> {
          validate_param_value(param, value)?;
  
@@ -561,7 +654,7 @@ index 0e48843..543d7ac 100644
          set_parameter(param.name(), value).with_context(|| {
              anyhow!(
                  "Failed to communicate with the driver to set parameter '{}'.",
-@@ -49,6 +54,12 @@ impl ParamStore for SysFsStore {
+@@ -49,6 +60,12 @@ impl ParamStore for SysFsStore {
                  param.display_name()
              )
          })?;
@@ -574,7 +667,18 @@ index 0e48843..543d7ac 100644
          let value = Fpt::from_str(&value)
              .with_context(|| anyhow!("couldn't interpret the parameter's value {}", value))?;
          Ok(value)
-@@ -150,6 +161,90 @@ impl SysFsStore {
+@@ -58,6 +75,10 @@ impl ParamStore for SysFsStore {
+         set_parameter(AccelMode::PARAM_NAME, mode.ordinal())
+             .with_context(|| anyhow!("couldn't set or change the acceleration MODE."))
+     }
++    fn get_raw(&self, name: &'static str) -> anyhow::Result<String> {
++        get_paramater(name)
++    }
++
+     fn get_current_accel_mode(&self) -> anyhow::Result<AccelMode> {
+         get_paramater(AccelMode::PARAM_NAME)
+             .and_then(|mode_tag| -> anyhow::Result<AccelMode> {
+@@ -150,6 +171,90 @@ impl SysFsStore {
  
          Ok(())
      }
@@ -666,7 +770,7 @@ index 0e48843..543d7ac 100644
  
  fn parameter_path(name: &'static str) -> anyhow::Result<PathBuf> {
 diff --git a/crates/core/src/sens_fns.rs b/crates/core/src/sens_fns.rs
-index f8e6226..194f738 100644
+index f8e6226..bb38943 100644
 --- a/crates/core/src/sens_fns.rs
 +++ b/crates/core/src/sens_fns.rs
 @@ -1,6 +1,6 @@
@@ -698,6 +802,62 @@ index f8e6226..194f738 100644
          };
  
          AccelParams {
+@@ -51,6 +64,55 @@ impl AllParamArgs {
+ 
+ pub type SensXY = (f64, f64);
+ 
++#[cfg(test)]
++#[test]
++fn lut_tables_affect_sensitivity_ffi() {
++    use crate::{AccelParamsByMode, LutCurveParams, libmaccel::set_lut_tables};
++    let hx = [0i64, 10i64 << 32];
++    let hy = [1i64 << 31, 3i64 << 31];
++    let vx = [0i64, 10i64 << 32];
++    let vy = [1i64 << 31, 4i64 << 31];
++    set_lut_tables(&hx, &hy, &vx, &vy);
++    let params = || AccelParams {
++        sens_mult: Fpt::from(1.0),
++        yx_ratio: Fpt::from(1.0),
++        input_dpi: Fpt::from(1000.0),
++        angle_rotation: Fpt::default(),
++        by_mode: AccelParamsByMode::Lut(LutCurveParams { _ffi_guard: [] }),
++    };
++    let out = unsafe { libmaccel::sensitivity_rs(Fpt::from(5.0), params()) };
++    let ratio = f64::from(Fpt(out.x));
++    assert!((ratio - 1.0).abs() < 1e-6, "got {ratio}");
++    let out = unsafe {
++        libmaccel::sensitivity_rs(
++            Fpt::from(5.0),
++            AccelParams {
++                sens_mult: Fpt::from(1.0),
++                yx_ratio: Fpt::from(1.0),
++                input_dpi: Fpt::from(1000.0),
++                angle_rotation: Fpt::default(),
++                by_mode: AccelParamsByMode::HvLut(crate::params::HvLutCurveParams {
++                    bias_mode: Fpt::default(),
++                    in_smooth: Fpt::default(),
++                    out_smooth: Fpt::default(),
++                    smooth_hand: Fpt::default(),
++                    hand_axl_scale: Fpt::default(),
++                    hand_axl_cap: Fpt::default(),
++                    metric: 1,
++                    hand_axl_mode: 0,
++                    hand_axl_target: 0,
++                    dimension_target: 0,
++                }),
++            },
++        )
++    };
++    let rx = f64::from(Fpt(out.x));
++    let ry = f64::from(Fpt(out.y));
++    assert!((rx - 1.0).abs() < 1e-6, "rx got {rx}");
++    assert!((ry - 1.25).abs() < 1e-6, "ry got {ry}");
++    set_lut_tables(&[], &[], &[], &[]);
++}
++
+ /// Ratio of Output speed to Input speed
+ pub fn sensitivity(s_in: f64, mode: AccelMode, params: &AllParamArgs) -> SensXY {
+     let sens =
 diff --git a/tui/src/app.rs b/tui/src/app.rs
 index 9b0a391..b06a603 100644
 --- a/tui/src/app.rs
@@ -754,6 +914,29 @@ index c3960fe..ddb072d 100644
  pub struct NoopComponent;
  
  impl TuiComponent for NoopComponent {
+diff --git a/tui/src/graph.rs b/tui/src/graph.rs
+index 5384129..0ae2208 100644
+--- a/tui/src/graph.rs
++++ b/tui/src/graph.rs
+@@ -119,6 +119,9 @@ impl<PS: ParamStore> TuiComponent for SensitivityGraph<PS> {
+     fn update(&mut self, action: &action::Action) {
+         if let action::Action::Tick = action {
+             debug!("updating graph on tick");
++            if let Err(err) = self.context.get().refresh_lut_tables() {
++                debug!("could not refresh LUT tables for graph: {err:#}");
++            }
+             self.update_last_move();
+             self.update_data();
+             self.y_bounds = (self.on_y_axis_update_fn)(self.context.clone());
+@@ -126,7 +129,7 @@ impl<PS: ParamStore> TuiComponent for SensitivityGraph<PS> {
+     }
+ 
+     fn draw(&self, frame: &mut ratatui::Frame, area: ratatui::prelude::Rect) {
+-        let (bounds, labels) = bounds_and_labels([0.0, 128.0], 16);
++        let (bounds, labels) = bounds_and_labels([0.0, 128.0], 8);
+         let x_axis = Axis::default()
+             .title("Speed_in".magenta())
+             .style(Style::default().white())
 diff --git a/tui/src/widgets/scrollbar.rs b/tui/src/widgets/scrollbar.rs
 index 9ccfaa1..9225e5d 100644
 --- a/tui/src/widgets/scrollbar.rs

@@ -173,7 +173,12 @@ H/V TUI screen shows the common parameters plus editable fields for
 persists the matching reset script. `maccel get all hv-lut` prints the
 same scalar stage parameters and `maccel set all hv-lut` writes them in
 one call. Table arrays (`LUT_*`, `BIAS_TABLE`, `DIMENSION_TABLE`) remain
-available through the dedicated CLI commands, helper, or sysfs. It writes
+available through the dedicated CLI commands, helper, or sysfs. The TUI
+sensitivity graph now reads the live `LUT_X`/`LUT_Y` and `LUT_VX`/`LUT_VY`
+sysfs tables on each refresh, so mode-5 LUT and mode-6 H/V curves render
+the actual table shapes (the mode-6 bias/smoothing/hand/Dimension runtime
+stages are direction/time dependent and are not part of the speed-only
+graph). It writes
 reset scripts for `LUT_X`, `LUT_Y` (and `LUT_VX`, `LUT_VY`,
 `SPEED_METRIC`, and the mode-6 stage parameters), and `MODE`
 automatically. Stock 0.7.0 CLI backups lack this support (sysfs fallback
