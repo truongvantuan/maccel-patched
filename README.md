@@ -304,9 +304,16 @@ maccel set mode linear                   # back to daily Linear
 ```
 
 Sysfs equivalent: write `LUT_X`, `LUT_Y`, `LUT_VX`, `LUT_VY`,
-`SPEED_METRIC` (plain `0`/`1`/`2`), then `MODE=6`. Helper `apply 11`
-sets exact Custom Curve scaling (`sens-mult = dpi/1000`, `yx-ratio=1.0`)
-and 128-point H/V tables generated from Preset 11's exact `.cc4` curves.
+`SPEED_METRIC` (plain `0`/`1`/`2`), the optional stage parameters
+(`BIAS_MODE`/`BIAS_TABLE`, `IN_SMOOTH`, `OUT_SMOOTH`, `SMOOTH_HAND`,
+`HAND_AXL_SCALE`/`CAP`/`MODE`/`TARGET`, `DIMENSION_TARGET`/`TABLE`), then
+`MODE=6`. The patched TUI's H/V Look-up Table screen shows the common and
+all stage parameters as editable fields; `maccel get all hv-lut` /
+`maccel set all hv-lut ...` provide the same scalar controls from the CLI.
+Table arrays are written via `lut-x`/`lut-y`/`lut-vx`/`lut-vy` or the helper.
+Helper `apply 11` sets exact Custom Curve scaling (`sens-mult = dpi/1000`,
+`yx-ratio=1.0`) and 128-point H/V tables generated from Preset 11's exact
+`.cc4` curves; `apply 12`–`14` also emit the recovered stage configuration.
 
 ## Build, install, uninstall
 

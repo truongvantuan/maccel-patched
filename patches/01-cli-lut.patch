@@ -163,7 +163,7 @@ index 6fb0145..561e16a 100644
 -[build-dependencies]
 -cc = "1.2.3"
 diff --git a/cli/src/main.rs b/cli/src/main.rs
-index 4377ba7..5243577 100644
+index 4377ba7..da8c0f6 100644
 --- a/cli/src/main.rs
 +++ b/cli/src/main.rs
 @@ -4,8 +4,8 @@ use maccel_core::{
@@ -172,12 +172,12 @@ index 4377ba7..5243577 100644
      subcommads::*,
 -    AccelMode, NoAccelParamArgs, Param, ALL_COMMON_PARAMS, ALL_LINEAR_PARAMS, ALL_NATURAL_PARAMS,
 -    ALL_SYNCHRONOUS_GAIN_PARAMS, ALL_SYNCHRONOUS_PARAMS,
-+    AccelMode, HvLutParamArgs, LutParamArgs, NoAccelParamArgs, Param, ALL_COMMON_PARAMS,
++    AccelMode, LutParamArgs, NoAccelParamArgs, Param, ALL_COMMON_PARAMS, ALL_HVLUT_PARAMS,
 +    ALL_LINEAR_PARAMS, ALL_NATURAL_PARAMS, ALL_SYNCHRONOUS_GAIN_PARAMS, ALL_SYNCHRONOUS_PARAMS,
  };
  use maccel_tui::run_tui;
  
-@@ -87,7 +87,30 @@ fn main() -> anyhow::Result<()> {
+@@ -87,7 +87,31 @@ fn main() -> anyhow::Result<()> {
                      );
                      eprintln!();
                  }
@@ -185,8 +185,9 @@ index 4377ba7..5243577 100644
 +                    eprintln!("NOTE: configure the look-up table with `maccel set lut-x \"<x values>\"` and `maccel set lut-y \"<y values>\"`.");
 +                    eprintln!();
 +                }
-+                SetParamByModesSubcommands::HvLut(HvLutParamArgs {}) => {
-+                    eprintln!("NOTE: configure the H/V look-up tables with `maccel set lut-x/lut-y \"<values>\"` (horizontal) and `maccel set lut-vx/lut-vy \"<values>\"` (vertical); select the speed metric with `maccel set speed-metric 0|1|2`.");
++                SetParamByModesSubcommands::HvLut(param_args) => {
++                    param_store.set_all_hv_lut(param_args)?;
++                    eprintln!("NOTE: configure the H/V look-up tables with `maccel set lut-x/lut-y \"<values>\"` (horizontal) and `maccel set lut-vx/lut-vy \"<values>\"` (vertical); stage tables use sysfs BIAS_TABLE/DIMENSION_TABLE.");
 +                    eprintln!();
 +                }
              },
@@ -208,7 +209,7 @@ index 4377ba7..5243577 100644
              CliSubcommandSetParams::Mode { mode } => SysFsStore.set_current_accel_mode(mode)?,
          },
          CLiCommands::Get { command } => match command {
-@@ -123,7 +146,32 @@ fn main() -> anyhow::Result<()> {
+@@ -123,7 +147,32 @@ fn main() -> anyhow::Result<()> {
                      eprintln!();
                      print_all_params(ALL_COMMON_PARAMS.iter(), oneline, quiet)?;
                  }
@@ -218,9 +219,9 @@ index 4377ba7..5243577 100644
 +                    print_all_params(ALL_COMMON_PARAMS.iter(), oneline, quiet)?;
 +                }
 +                GetParamsByModesSubcommands::HvLut => {
-+                    eprintln!("NOTE: the H/V tables live in LUT_X/LUT_Y and LUT_VX/LUT_VY; read them with `maccel get lut-x/lut-y/lut-vx/lut-vy` and `maccel get speed-metric`.");
++                    eprintln!("NOTE: the H/V tables live in LUT_X/LUT_Y and LUT_VX/LUT_VY; read them with `maccel get lut-x/lut-y/lut-vx/lut-vy`.");
 +                    eprintln!();
-+                    print_all_params(ALL_COMMON_PARAMS.iter(), oneline, quiet)?;
++                    print_all_params(ALL_HVLUT_PARAMS.iter(), oneline, quiet)?;
 +                }
              },
 +            CliSubcommandGetParams::LutX => {
@@ -241,7 +242,7 @@ index 4377ba7..5243577 100644
              CliSubcommandGetParams::Mode => {
                  let mode = SysFsStore.get_current_accel_mode()?;
                  println!("{}\n", mode.as_title());
-@@ -147,6 +195,20 @@ fn main() -> anyhow::Result<()> {
+@@ -147,6 +196,21 @@ fn main() -> anyhow::Result<()> {
                          eprintln!();
                          print_all_params(ALL_COMMON_PARAMS.iter(), false, false)?;
                      }
@@ -254,19 +255,37 @@ index 4377ba7..5243577 100644
 +                    }
 +                    AccelMode::HvLut => {
 +                        eprintln!(
-+                            "NOTE: H/V LUT mode uses LUT_X/LUT_Y (horizontal) and LUT_VX/LUT_VY (vertical) plus SPEED_METRIC; read them with `maccel get lut-x/lut-y/lut-vx/lut-vy/speed-metric`."
++                            "NOTE: H/V LUT mode uses LUT_X/LUT_Y (horizontal) and LUT_VX/LUT_VY (vertical); read tables with `maccel get lut-x/lut-y/lut-vx/lut-vy`."
 +                        );
 +                        eprintln!();
 +                        print_all_params(ALL_COMMON_PARAMS.iter(), false, false)?;
++                        print_all_params(ALL_HVLUT_PARAMS.iter(), false, false)?;
 +                    }
                  }
              }
          },
 diff --git a/crates/core/src/context.rs b/crates/core/src/context.rs
-index b8f2187..2bf0934 100644
+index b8f2187..00d7fe6 100644
 --- a/crates/core/src/context.rs
 +++ b/crates/core/src/context.rs
-@@ -148,7 +148,7 @@ impl<PS: ParamStore> ContextRef<PS> {
+@@ -107,6 +107,16 @@ impl<PS: ParamStore> TuiContext<PS> {
+             sync_gain_motivity: get!(SyncGainMotivity),
+             sync_gain_speed: get!(SyncGainSpeed),
+             angle_rotation: get!(AngleRotation),
++            bias_mode: get!(BiasMode),
++            in_smooth: get!(InSmooth),
++            out_smooth: get!(OutSmooth),
++            smooth_hand: get!(SmoothHand),
++            hand_axl_scale: get!(HandAxlScale),
++            hand_axl_cap: get!(HandAxlCap),
++            speed_metric: get!(SpeedMetric),
++            hand_axl_mode: get!(HandAxlMode),
++            hand_axl_target: get!(HandAxlTarget),
++            dimension_target: get!(DimensionTarget),
+         }
+     }
+ }
+@@ -148,7 +158,7 @@ impl<PS: ParamStore> ContextRef<PS> {
          self.inner.borrow()
      }
  
@@ -276,16 +295,17 @@ index b8f2187..2bf0934 100644
      }
  }
 diff --git a/crates/core/src/params.rs b/crates/core/src/params.rs
-index 19cf1c8..9e89e07 100644
+index 19cf1c8..d177a98 100644
 --- a/crates/core/src/params.rs
 +++ b/crates/core/src/params.rs
-@@ -33,6 +33,24 @@ macro_rules! make_curve_params_struct {
-             }
-         }
-     };
-+    // H/V LUT mode carries the speed metric selector in C; expose it as a
-+    // plain u32 so the Rust/C FFI layout matches `struct hv_lut_curve_args`.
-+    (HvLut, ) => {
+@@ -23,6 +23,25 @@ macro_rules! declare_common_params {
+ 
+ // Helper macro to create FFI-safe curve parameter structs
+ macro_rules! make_curve_params_struct {
++    // H/V LUT mode has a fixed C-side profile struct (stage fields + metric
++    // selector); keep its exact FFI layout regardless of the scalar Params
++    // exposed to the CLI/TUI.
++    (HvLut, $($param:tt),*) => {
 +        #[repr(C)]
 +        #[derive(Debug, Clone, Copy, PartialEq, Default)]
 +        pub struct HvLutCurveParams {
@@ -301,10 +321,10 @@ index 19cf1c8..9e89e07 100644
 +            pub dimension_target: u8,
 +        }
 +    };
-     // Case: no parameters, add a ZST field for FFI safety
-     ($mode:tt, ) => {
+     // Case: has parameters
+     ($mode:tt, $($param:tt),+) => {
          paste! {
-@@ -128,6 +146,16 @@ macro_rules! declare_params {
+@@ -128,6 +147,16 @@ macro_rules! declare_params {
                      Param { name: crate::params::Param, value: f64 },
                      /// Set the acceleration mode (curve)
                      Mode { mode: crate::params::AccelMode },
@@ -321,7 +341,7 @@ index 19cf1c8..9e89e07 100644
                      /// Set the values for all parameters for a curve in order
                      All {
                          #[clap(subcommand)]
-@@ -151,6 +179,16 @@ macro_rules! declare_params {
+@@ -151,6 +180,16 @@ macro_rules! declare_params {
                      Param { name: crate::params::Param },
                      /// Get the current acceleration mode (curve)
                      Mode,
@@ -338,16 +358,27 @@ index 19cf1c8..9e89e07 100644
                      /// Get the values for all parameters for a curve in order
                      All {
                          /// Print the values in one line, separated by a space
-@@ -199,6 +237,8 @@ declare_params!(
+@@ -199,6 +238,19 @@ declare_params!(
          SyncGainMotivity,
          SyncGainSpeed,
      },
 +    Lut {},
-+    HvLut {},
++    HvLut {
++        BiasMode,
++        InSmooth,
++        OutSmooth,
++        SmoothHand,
++        HandAxlScale,
++        HandAxlCap,
++        SpeedMetric,
++        HandAxlMode,
++        HandAxlTarget,
++        DimensionTarget,
++    },
  );
  
  pub const ALL_SYNCHRONOUS_GAIN_PARAMS: &[Param] = ALL_SYNCHRONOUSGAIN_PARAMS;
-@@ -211,6 +251,8 @@ impl AccelMode {
+@@ -211,6 +263,8 @@ impl AccelMode {
              AccelMode::Synchronous => "Synchronous",
              AccelMode::NoAccel => "No Acceleration",
              AccelMode::SynchronousGain => "Synchronous (Gain)",
@@ -356,7 +387,84 @@ index 19cf1c8..9e89e07 100644
          }
      }
  }
-@@ -332,6 +374,8 @@ fn format_param_value_works() {
+@@ -246,9 +300,28 @@ impl Param {
+             Param::SyncGainMotivity => "SYNC_GAIN_MOTIVITY",
+             Param::SyncGainSpeed => "SYNC_GAIN_SPEED",
+             Param::AngleRotation => "ANGLE_ROTATION",
++            Param::BiasMode => "BIAS_MODE",
++            Param::InSmooth => "IN_SMOOTH",
++            Param::OutSmooth => "OUT_SMOOTH",
++            Param::SmoothHand => "SMOOTH_HAND",
++            Param::HandAxlScale => "HAND_AXL_SCALE",
++            Param::HandAxlCap => "HAND_AXL_CAP",
++            Param::SpeedMetric => "SPEED_METRIC",
++            Param::HandAxlMode => "HAND_AXL_MODE",
++            Param::HandAxlTarget => "HAND_AXL_TARGET",
++            Param::DimensionTarget => "DIMENSION_TARGET",
+         }
+     }
+ 
++    /// Some H/V LUT settings are plain integer selectors in sysfs rather than
++    /// fixed-point numbers.
++    pub fn is_integer(&self) -> bool {
++        matches!(
++            self,
++            Param::SpeedMetric | Param::HandAxlMode | Param::HandAxlTarget | Param::DimensionTarget
++        )
++    }
++
+     pub fn display_name(&self) -> &'static str {
+         match self {
+             Param::SensMult => "Sens-Multiplier",
+@@ -269,6 +342,16 @@ impl Param {
+             Param::SyncGainMotivity => "Motivity",
+             Param::SyncGainSpeed => "Sync Speed",
+             Param::AngleRotation => "Angle Rotation",
++            Param::BiasMode => "Bias Mode",
++            Param::InSmooth => "Input Smoothing",
++            Param::OutSmooth => "Output Smoothing",
++            Param::SmoothHand => "Hand Smoothing",
++            Param::HandAxlScale => "Hand Accel Scale",
++            Param::HandAxlCap => "Hand Accel Cap",
++            Param::SpeedMetric => "Speed Metric",
++            Param::HandAxlMode => "Hand Accel Mode",
++            Param::HandAxlTarget => "Hand Accel Target",
++            Param::DimensionTarget => "Dimension Target",
+         }
+     }
+ 
+@@ -296,6 +379,30 @@ impl Param {
+             Param::SyncGainSmooth => "Gain curve smoothing factor (0-1).",
+             Param::SyncGainMotivity => "Degree of gain acceleration effect. Must be > 1.",
+             Param::SyncGainSpeed => "Synchronization speed for the gain curve.",
++            Param::BiasMode => {
++                "H/V bias/sensitivity blending strength (0 = off, 1 = full Custom Curve bias)."
++            }
++            Param::InSmooth => "Input-speed smoothing coefficient (-ln(2)/time_ms; 0 = off).",
++            Param::OutSmooth => "Output smoothing coefficient (-ln(2)/time_ms; 0 = off).",
++            Param::SmoothHand => {
++                "Hand-acceleration detector smoothing coefficient (Custom Curve default -0.09495)."
++            }
++            Param::HandAxlScale => {
++                "Hand-acceleration modulation scale: negative decelerates, positive accelerates; 0 = off."
++            }
++            Param::HandAxlCap => "Hand-acceleration modulation limit (default 2.0).",
++            Param::SpeedMetric => {
++                "H/V input speed metric: 0 = Independent, 1 = Euclidean, 2 = Max component."
++            }
++            Param::HandAxlMode => {
++                "When hand acceleration triggers: 0 = deceleration, 1 = acceleration."
++            }
++            Param::HandAxlTarget => {
++                "Hand-acceleration target: 0 = off, 1 = velocity, 2 = sensitivity."
++            }
++            Param::DimensionTarget => {
++                "Dimension table target: 0 = off, 1 = velocity, 2 = sensitivity."
++            }
+         }
+     }
+ }
+@@ -332,10 +439,18 @@ fn format_param_value_works() {
  fn synchronous_gain_has_stable_mode_and_parameter_names() {
      assert_eq!(AccelMode::NoAccel.ordinal(), 3);
      assert_eq!(AccelMode::SynchronousGain.ordinal(), 4);
@@ -365,14 +473,139 @@ index 19cf1c8..9e89e07 100644
      assert_eq!(Param::SyncGainGamma.name(), "SYNC_GAIN_GAMMA");
      assert_eq!(Param::SyncGainSmooth.name(), "SYNC_GAIN_SMOOTH");
      assert_eq!(Param::SyncGainMotivity.name(), "SYNC_GAIN_MOTIVITY");
+     assert_eq!(Param::SyncGainSpeed.name(), "SYNC_GAIN_SPEED");
++    assert_eq!(Param::BiasMode.name(), "BIAS_MODE");
++    assert_eq!(Param::InSmooth.name(), "IN_SMOOTH");
++    assert_eq!(Param::SpeedMetric.name(), "SPEED_METRIC");
++    assert_eq!(Param::DimensionTarget.name(), "DIMENSION_TARGET");
++    assert!(Param::SpeedMetric.is_integer());
++    assert!(!Param::BiasMode.is_integer());
+ }
+ 
+ pub(crate) fn validate_param_value(param_tag: Param, value: f64) -> anyhow::Result<()> {
+@@ -385,6 +500,46 @@ pub(crate) fn validate_param_value(param_tag: Param, value: f64) -> anyhow::Resu
+                 anyhow::bail!("'Synchronous speed' must be positive");
+             }
+         }
++        Param::BiasMode => {
++            if !(0.0..=1.0).contains(&value) {
++                anyhow::bail!("BiasMode must be between 0 and 1");
++            }
++        }
++        Param::InSmooth | Param::OutSmooth | Param::SmoothHand => {
++            if !(-16.0..=0.0).contains(&value) {
++                anyhow::bail!("smoothing coefficient must be between -16 and 0");
++            }
++        }
++        Param::HandAxlScale => {
++            if !(-16.0..=16.0).contains(&value) {
++                anyhow::bail!("HandAxlScale must be between -16 and 16");
++            }
++        }
++        Param::HandAxlCap => {
++            if !(0.0..=16.0).contains(&value) {
++                anyhow::bail!("HandAxlCap must be between 0 and 16");
++            }
++        }
++        Param::SpeedMetric => {
++            if !(0.0..=2.0).contains(&value) || value.fract() != 0.0 {
++                anyhow::bail!("SpeedMetric must be 0 (Independent), 1 (Euclidean), or 2 (Max)");
++            }
++        }
++        Param::HandAxlMode => {
++            if !(0.0..=1.0).contains(&value) || value.fract() != 0.0 {
++                anyhow::bail!("HandAxlMode must be 0 (deceleration) or 1 (acceleration)");
++            }
++        }
++        Param::HandAxlTarget => {
++            if !(0.0..=2.0).contains(&value) || value.fract() != 0.0 {
++                anyhow::bail!("HandAxlTarget must be 0 (off), 1 (velocity), or 2 (sensitivity)");
++            }
++        }
++        Param::DimensionTarget => {
++            if !(0.0..=2.0).contains(&value) || value.fract() != 0.0 {
++                anyhow::bail!("DimensionTarget must be 0 (off), 1 (velocity), or 2 (sensitivity)");
++            }
++        }
+     }
+ 
+     Ok(())
 diff --git a/crates/core/src/persist.rs b/crates/core/src/persist.rs
-index 0e48843..41a6144 100644
+index 0e48843..543d7ac 100644
 --- a/crates/core/src/persist.rs
 +++ b/crates/core/src/persist.rs
-@@ -150,6 +150,62 @@ impl SysFsStore {
+@@ -10,8 +10,9 @@ use anyhow::{Context, anyhow};
+ use crate::{
+     fixedptc::Fpt,
+     params::{
+-        ALL_MODES, AccelMode, CommonParamArgs, LinearParamArgs, NaturalParamArgs, Param,
+-        SynchronousGainParamArgs, SynchronousParamArgs, format_param_value, validate_param_value,
++        ALL_MODES, AccelMode, CommonParamArgs, HvLutParamArgs, LinearParamArgs, NaturalParamArgs,
++        Param, SynchronousGainParamArgs, SynchronousParamArgs, format_param_value,
++        validate_param_value,
+     },
+ };
+ 
+@@ -32,8 +33,12 @@ impl ParamStore for SysFsStore {
+     fn set(&mut self, param: Param, value: f64) -> anyhow::Result<()> {
+         validate_param_value(param, value)?;
+ 
+-        let value: Fpt = value.into();
+-        let value = value.0;
++        let value = if param.is_integer() {
++            value.round() as i64
++        } else {
++            let value: Fpt = value.into();
++            value.0
++        };
+         set_parameter(param.name(), value).with_context(|| {
+             anyhow!(
+                 "Failed to communicate with the driver to set parameter '{}'.",
+@@ -49,6 +54,12 @@ impl ParamStore for SysFsStore {
+                 param.display_name()
+             )
+         })?;
++        if param.is_integer() {
++            let raw: i64 = value.parse().with_context(|| {
++                anyhow!("couldn't interpret the integer parameter's value {}", value)
++            })?;
++            return Ok(Fpt::from(raw as f64));
++        }
+         let value = Fpt::from_str(&value)
+             .with_context(|| anyhow!("couldn't interpret the parameter's value {}", value))?;
+         Ok(value)
+@@ -150,6 +161,90 @@ impl SysFsStore {
  
          Ok(())
      }
++
++    pub fn set_all_hv_lut(&mut self, args: HvLutParamArgs) -> anyhow::Result<()> {
++        let HvLutParamArgs {
++            bias_mode,
++            in_smooth,
++            out_smooth,
++            smooth_hand,
++            hand_axl_scale,
++            hand_axl_cap,
++            speed_metric,
++            hand_axl_mode,
++            hand_axl_target,
++            dimension_target,
++        } = args;
++
++        self.set(Param::BiasMode, bias_mode)?;
++        self.set(Param::InSmooth, in_smooth)?;
++        self.set(Param::OutSmooth, out_smooth)?;
++        self.set(Param::SmoothHand, smooth_hand)?;
++        self.set(Param::HandAxlScale, hand_axl_scale)?;
++        self.set(Param::HandAxlCap, hand_axl_cap)?;
++        self.set(Param::SpeedMetric, speed_metric)?;
++        self.set(Param::HandAxlMode, hand_axl_mode)?;
++        self.set(Param::HandAxlTarget, hand_axl_target)?;
++        self.set(Param::DimensionTarget, dimension_target)?;
++
++        Ok(())
++    }
 +
 +    pub fn set_lut_values(&mut self, name: &'static str, values: &str) -> anyhow::Result<()> {
 +        let path = parameter_path(name)?;
@@ -433,7 +666,7 @@ index 0e48843..41a6144 100644
  
  fn parameter_path(name: &'static str) -> anyhow::Result<PathBuf> {
 diff --git a/crates/core/src/sens_fns.rs b/crates/core/src/sens_fns.rs
-index f8e6226..1a31c72 100644
+index f8e6226..194f738 100644
 --- a/crates/core/src/sens_fns.rs
 +++ b/crates/core/src/sens_fns.rs
 @@ -1,6 +1,6 @@
@@ -451,16 +684,16 @@ index f8e6226..1a31c72 100644
              }
 +            AccelMode::Lut => AccelParamsByMode::Lut(LutCurveParams { _ffi_guard: [] }),
 +            AccelMode::HvLut => AccelParamsByMode::HvLut(HvLutCurveParams {
-+                bias_mode: 0.0.into(),
-+                in_smooth: 0.0.into(),
-+                out_smooth: 0.0.into(),
-+                smooth_hand: (-0.09495166856985553).into(),
-+                hand_axl_scale: 0.0.into(),
-+                hand_axl_cap: 2.0.into(),
-+                metric: 0,
-+                hand_axl_mode: 0,
-+                hand_axl_target: 0,
-+                dimension_target: 0,
++                bias_mode: self.bias_mode,
++                in_smooth: self.in_smooth,
++                out_smooth: self.out_smooth,
++                smooth_hand: self.smooth_hand,
++                hand_axl_scale: self.hand_axl_scale,
++                hand_axl_cap: self.hand_axl_cap,
++                metric: f64::from(self.speed_metric) as u32,
++                hand_axl_mode: f64::from(self.hand_axl_mode) as u8,
++                hand_axl_target: f64::from(self.hand_axl_target) as u8,
++                dimension_target: f64::from(self.dimension_target) as u8,
 +            }),
          };
  

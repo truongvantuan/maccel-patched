@@ -165,10 +165,19 @@ maccel set mode linear                   # back to daily Linear
 The local CLI patch (`patches/01-cli-lut.patch`, applied automatically by
 `fedora/install.sh --with-cli`) adds `lut` and `hv-lut` modes,
 `set/get lut-x/lut-y`, `set/get lut-vx/lut-vy`, `set/get speed-metric`,
-`set all lut`/`hv-lut` hints, and LUT/H-V tabs in the TUI. It writes reset
-scripts for `LUT_X`, `LUT_Y` (and `LUT_VX`, `LUT_VY`, `SPEED_METRIC` for
-mode 6), and `MODE` automatically. Stock 0.7.0 CLI backups lack this
-support (sysfs fallback below follows the same wire format):
+the full set of H/V LUT stage parameters, and LUT/H-V tabs in the TUI. The
+H/V TUI screen shows the common parameters plus editable fields for
+`BIAS_MODE`, `IN_SMOOTH`, `OUT_SMOOTH`, `SMOOTH_HAND`, `HAND_AXL_SCALE`,
+`HAND_AXL_CAP`, `SPEED_METRIC`, `HAND_AXL_MODE`, `HAND_AXL_TARGET`, and
+`DIMENSION_TARGET`; selecting an item and pressing `i`/Enter edits it and
+persists the matching reset script. `maccel get all hv-lut` prints the
+same scalar stage parameters and `maccel set all hv-lut` writes them in
+one call. Table arrays (`LUT_*`, `BIAS_TABLE`, `DIMENSION_TABLE`) remain
+available through the dedicated CLI commands, helper, or sysfs. It writes
+reset scripts for `LUT_X`, `LUT_Y` (and `LUT_VX`, `LUT_VY`,
+`SPEED_METRIC`, and the mode-6 stage parameters), and `MODE`
+automatically. Stock 0.7.0 CLI backups lack this support (sysfs fallback
+below follows the same wire format):
 
 ```bash
 P=/sys/module/maccel/parameters
@@ -307,7 +316,16 @@ presets/apply.sh 14-developers-curve-4   # bias + input smoothing
 
 The helper writes the stage parameters and reset scripts automatically;
 they can also be inspected/written directly under
-`/sys/module/maccel/parameters/`.
+`/sys/module/maccel/parameters/`. The patched CLI/TUI exposes them as
+first-class fields/commands, for example:
+
+```bash
+maccel get all hv-lut
+maccel set param speed-metric 1
+maccel set all hv-lut 1.0 -0.034657359 -0.34657359 \
+  -0.094951669 -1.0 3.5 0 1 1 2
+maccel tui   # H/V Look-up Table screen: common + all stage parameters
+```
 
 ### Importing a Custom Curve (mouseacceleration.com) profile
 
