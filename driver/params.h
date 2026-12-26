@@ -25,6 +25,10 @@ static void refresh_cached_args(void);
  */
 static DEFINE_MUTEX(maccel_param_lock);
 
+/* Applied preset metadata (shown by `maccel get mode`). */
+#define MACCEL_PRESET_NAME_MAX 96
+static char PRESET_NAME[MACCEL_PRESET_NAME_MAX];
+
 /*
  * Parameters are fixed point numbers stored in the kernel, not strings.
  *
@@ -256,6 +260,10 @@ static int set_fpt_table_limit(const char *val, fpt *table,
   for (i = 0; i < n; i++)
     table[i] = PARSE_TABLE_SCRATCH[i];
   WRITE_ONCE(*count, n);
+  if (table == LUT_TABLE_X || table == LUT_TABLE_Y ||
+      table == LUT_VX_TABLE || table == LUT_VY_TABLE ||
+      table == BIAS_TABLE || table == DIMENSION_TABLE)
+    PRESET_NAME[0] = '\0';
   refresh_cached_args();
   mutex_unlock(&maccel_param_lock);
   return 0;
@@ -556,6 +564,41 @@ MODULE_PARM_DESC(DIMENSION_TARGET,
                  "Mode 6 Dimension target: 0 = off, 1 = velocity, "
                  "2 = sensitivity.");
 
+static int maccel_preset_set(const char *val, const struct kernel_param *kp) {
+  size_t len;
+  (void)kp;
+
+  while (*val == ' ' || *val == '\t')
+    val++;
+  len = strlen(val);
+  while (len > 0 &&
+         (val[len - 1] == '\n' || val[len - 1] == '\r' ||
+          val[len - 1] == ' ' || val[len - 1] == '\t'))
+    len--;
+  if (len >= MACCEL_PRESET_NAME_MAX)
+    len = MACCEL_PRESET_NAME_MAX - 1;
+
+  mutex_lock(&maccel_param_lock);
+  memcpy(PRESET_NAME, val, len);
+  PRESET_NAME[len] = '\0';
+  mutex_unlock(&maccel_param_lock);
+  return 0;
+}
+
+static int maccel_preset_get(char *buffer, const struct kernel_param *kp) {
+  (void)kp;
+  return sysfs_emit(buffer, "%s\n", PRESET_NAME);
+}
+
+static const struct kernel_param_ops maccel_preset_ops = {
+    .set = maccel_preset_set,
+    .get = maccel_preset_get,
+};
+
+module_param_cb(PRESET, &maccel_preset_ops, NULL, RW_USER_GROUP);
+MODULE_PARM_DESC(PRESET,
+                 "Applied Custom Curve preset name/slug (displayed by the CLI).");
+
 /* Flags */
 static int maccel_mode_set(const char *val, const struct kernel_param *kp) {
   unsigned int mode;
@@ -568,6 +611,7 @@ static int maccel_mode_set(const char *val, const struct kernel_param *kp) {
 
   mutex_lock(&maccel_param_lock);
   WRITE_ONCE(*(unsigned char *)kp->arg, (unsigned char)mode);
+  PRESET_NAME[0] = '\0';
   refresh_cached_args();
   mutex_unlock(&maccel_param_lock);
   return 0;

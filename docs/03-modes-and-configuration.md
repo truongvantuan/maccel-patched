@@ -158,9 +158,15 @@ maccel set lut-y "0.5,0.5,4.0,4.0"       # Y = one sensitivity per X
 maccel get lut-x                         # raw fixed-point readback
 maccel get lut-y
 maccel set mode lut                      # MODE=5 (writes MODE reset script)
-maccel get mode                          # -> Look-up Table
+maccel get mode                          # -> Look-up Table (+ Preset: <id-slug>)
 maccel set mode linear                   # back to daily Linear
 ```
+
+Official presets applied through `presets/maccel_curve.py`/`presets/apply.sh`
+also write the `PRESET` sysfs parameter (e.g. `07-precision`, `12-developers-curve-2`)
+and its reset script. `maccel get mode` prints it as `Preset: <id-slug>` right
+under the mode title. Changing `MODE` or manually editing a LUT/stage table
+clears `PRESET` so stale metadata is not shown.
 
 The local CLI patch (`patches/01-cli-lut.patch`, applied automatically by
 `fedora/install.sh --with-cli`) adds `lut` and `hv-lut` modes,
@@ -287,7 +293,7 @@ maccel set lut-vx "<vertical speeds>"
 maccel set lut-vy "<vertical sensitivities>"
 maccel set speed-metric 0                # 0 Independent, 1 Euclidean, 2 Max
 maccel set mode hv-lut                   # MODE=6
-maccel get mode                           # -> H/V Look-up Table
+maccel get mode                           # -> H/V Look-up Table (+ Preset: <id-slug>)
 maccel get lut-vx; maccel get lut-vy; maccel get speed-metric
 maccel set mode linear                   # back to daily Linear
 ```
@@ -310,8 +316,8 @@ echo 0 > $P/MODE
 `presets/maccel_curve.py apply 11` / `presets/apply.sh
 11-developers-curve-1` generates both 128-point tables, selects
 `SPEED_METRIC=0`, sets exact Custom Curve scaling (`sens-mult =
-input-dpi/1000`, `yx-ratio=1.0`), and writes all reset scripts. Apply
-Presets 12–14 with the same helper:
+input-dpi/1000`, `yx-ratio=1.0`), and writes all reset scripts including
+`PRESET`. Apply Presets 12–14 with the same helper:
 
 ```bash
 presets/apply.sh 12-developers-curve-2   # bias + smoothing + hand + Dimension

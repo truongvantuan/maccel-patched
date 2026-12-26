@@ -2069,6 +2069,15 @@ def write_reset_script(reset_dir: Path, name: str, value_text: str, *, quote: bo
     path.write_text(reset_script_text(name, value_text, quote=quote), encoding="utf-8")
 
 
+def profile_preset_label(profile: Profile) -> str:
+    """Stable preset id/name label stored in the driver PRESET parameter."""
+    if profile.preset_slug:
+        return profile.preset_slug
+    if profile.preset_id is not None:
+        return f"{profile.preset_id:02d}"
+    return profile.name or ""
+
+
 def decimal_string_from_fixed_raw(raw: int) -> str:
     # Match maccel's display style (up to 9 decimals, trimmed) but always keep
     # a dot so sysfs/CLI parse it as decimal rather than raw fixed-point.
@@ -2121,6 +2130,7 @@ def apply_lut_result(
         ("MODE", "5", False),
         ("SENS_MULT", str(sens_raw), False),
         ("YX_RATIO", str(yx_raw), False),
+        ("PRESET", profile_preset_label(profile), True),
     ]
     if not dry_run:
         for name, value, _quote in writes:
@@ -2221,6 +2231,7 @@ def apply_hv_lut_result(
         ("MODE", "6", False),
         ("SENS_MULT", str(sens_raw), False),
         ("YX_RATIO", str(yx_raw), False),
+        ("PRESET", profile_preset_label(profile), True),
     ]
     if not dry_run:
         for name, value, _quote in writes:

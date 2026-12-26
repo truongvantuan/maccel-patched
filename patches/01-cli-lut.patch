@@ -163,7 +163,7 @@ index 6fb0145..561e16a 100644
 -[build-dependencies]
 -cc = "1.2.3"
 diff --git a/cli/src/main.rs b/cli/src/main.rs
-index 4377ba7..da8c0f6 100644
+index 4377ba7..139df76 100644
 --- a/cli/src/main.rs
 +++ b/cli/src/main.rs
 @@ -4,8 +4,8 @@ use maccel_core::{
@@ -209,7 +209,7 @@ index 4377ba7..da8c0f6 100644
              CliSubcommandSetParams::Mode { mode } => SysFsStore.set_current_accel_mode(mode)?,
          },
          CLiCommands::Get { command } => match command {
-@@ -123,7 +147,32 @@ fn main() -> anyhow::Result<()> {
+@@ -123,10 +147,42 @@ fn main() -> anyhow::Result<()> {
                      eprintln!();
                      print_all_params(ALL_COMMON_PARAMS.iter(), oneline, quiet)?;
                  }
@@ -241,8 +241,19 @@ index 4377ba7..da8c0f6 100644
 +            }
              CliSubcommandGetParams::Mode => {
                  let mode = SysFsStore.get_current_accel_mode()?;
-                 println!("{}\n", mode.as_title());
-@@ -147,6 +196,21 @@ fn main() -> anyhow::Result<()> {
+-                println!("{}\n", mode.as_title());
++                println!("{}", mode.as_title());
++                if let Ok(preset) = SysFsStore.get_raw("PRESET") {
++                    let preset = preset.trim();
++                    if !preset.is_empty() {
++                        println!("Preset: {preset}");
++                    }
++                }
++                println!();
+                 match mode {
+                     AccelMode::Linear => {
+                         print_all_params(ALL_LINEAR_PARAMS.iter(), false, false)?;
+@@ -147,6 +203,21 @@ fn main() -> anyhow::Result<()> {
                          eprintln!();
                          print_all_params(ALL_COMMON_PARAMS.iter(), false, false)?;
                      }
@@ -611,7 +622,7 @@ index 19cf1c8..d177a98 100644
  
      Ok(())
 diff --git a/crates/core/src/persist.rs b/crates/core/src/persist.rs
-index 0e48843..7323525 100644
+index 0e48843..849d1d5 100644
 --- a/crates/core/src/persist.rs
 +++ b/crates/core/src/persist.rs
 @@ -10,8 +10,9 @@ use anyhow::{Context, anyhow};
@@ -667,9 +678,14 @@ index 0e48843..7323525 100644
          let value = Fpt::from_str(&value)
              .with_context(|| anyhow!("couldn't interpret the parameter's value {}", value))?;
          Ok(value)
-@@ -58,6 +75,10 @@ impl ParamStore for SysFsStore {
+@@ -56,8 +73,14 @@ impl ParamStore for SysFsStore {
+ 
+     fn set_current_accel_mode(&mut self, mode: AccelMode) -> anyhow::Result<()> {
          set_parameter(AccelMode::PARAM_NAME, mode.ordinal())
-             .with_context(|| anyhow!("couldn't set or change the acceleration MODE."))
+-            .with_context(|| anyhow!("couldn't set or change the acceleration MODE."))
++            .with_context(|| anyhow!("couldn't set or change the acceleration MODE."))?;
++        clear_preset_reset_script();
++        Ok(())
      }
 +    fn get_raw(&self, name: &'static str) -> anyhow::Result<String> {
 +        get_paramater(name)
@@ -678,7 +694,7 @@ index 0e48843..7323525 100644
      fn get_current_accel_mode(&self) -> anyhow::Result<AccelMode> {
          get_paramater(AccelMode::PARAM_NAME)
              .and_then(|mode_tag| -> anyhow::Result<AccelMode> {
-@@ -150,6 +171,90 @@ impl SysFsStore {
+@@ -150,6 +173,95 @@ impl SysFsStore {
  
          Ok(())
      }
@@ -724,6 +740,7 @@ index 0e48843..7323525 100644
 +        })?;
 +        let raw = get_paramater(name)?;
 +        save_lut_reset_script(name, &raw)?;
++        clear_preset_reset_script();
 +        Ok(())
 +    }
 +
@@ -746,6 +763,10 @@ index 0e48843..7323525 100644
 +    pub fn get_speed_metric(&self) -> anyhow::Result<String> {
 +        get_paramater("SPEED_METRIC")
 +    }
++}
++
++fn clear_preset_reset_script() {
++    let _ = std::fs::remove_file("/var/opt/maccel/resets/set_last_PRESET_value.sh");
 +}
 +
 +fn save_lut_reset_script(name: &'static str, raw: &str) -> anyhow::Result<()> {

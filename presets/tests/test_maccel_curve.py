@@ -501,7 +501,9 @@ class ApplyAndCliTests(unittest.TestCase):
                 "MODE": "echo 5 > /sys/module/maccel/parameters/MODE;",
                 "SENS_MULT": "echo 6871947674 > /sys/module/maccel/parameters/SENS_MULT;",
                 "YX_RATIO": "echo 4294967296 > /sys/module/maccel/parameters/YX_RATIO;",
+                "PRESET": 'echo "01-natural" > /sys/module/maccel/parameters/PRESET;',
             }
+            self.assertEqual((sysfs / "PRESET").read_text(), "01-natural")
             for name, content in scripts.items():
                 path = resets / f"set_last_{name}_value.sh"
                 self.assertTrue(path.is_file(), path)
@@ -545,7 +547,9 @@ class ApplyAndCliTests(unittest.TestCase):
                 "MODE": "echo 6 > /sys/module/maccel/parameters/MODE;",
                 "SENS_MULT": "echo 6871947674 > /sys/module/maccel/parameters/SENS_MULT;",
                 "YX_RATIO": "echo 4294967296 > /sys/module/maccel/parameters/YX_RATIO;",
+                "PRESET": 'echo "11-developers-curve-1" > /sys/module/maccel/parameters/PRESET;',
             }
+            self.assertEqual((sysfs / "PRESET").read_text(), "11-developers-curve-1")
             for name, content in scripts.items():
                 path = resets / f"set_last_{name}_value.sh"
                 self.assertTrue(path.is_file(), path)
@@ -593,7 +597,7 @@ class ApplyAndCliTests(unittest.TestCase):
             for name in (
                 "BIAS_MODE", "BIAS_TABLE", "IN_SMOOTH", "OUT_SMOOTH", "SMOOTH_HAND",
                 "HAND_AXL_SCALE", "HAND_AXL_CAP", "HAND_AXL_MODE", "HAND_AXL_TARGET",
-                "DIMENSION_TARGET", "DIMENSION_TABLE", "MODE",
+                "DIMENSION_TARGET", "DIMENSION_TABLE", "MODE", "PRESET",
             ):
                 self.assertTrue((resets / f"set_last_{name}_value.sh").is_file(), name)
 

@@ -258,6 +258,7 @@ presets/apply.sh --list
 presets/apply.sh 01-natural                  # mode 5, sens-mult = live input-dpi/1000
 presets/apply.sh 11-developers-curve-1       # mode 6 H/V, Independent metric
 SENS_MULT=0.8 presets/apply.sh 05-s-shaped   # or scale globally
+maccel get mode                              # shows preset id/slug (e.g. Preset: 01-natural)
 maccel set mode linear; maccel set param sens-mult 0.62   # back to daily
 ```
 
@@ -269,7 +270,10 @@ for the live DPI. Mode 5 serves single Euclidean tables; mode 6 serves
 separate H/V shapes, the Independent/Euclidean/Max metric, and the recovered
 Developer's Curve stages (bias, smoothing, hand accel, Dimension). Official
 presets 0–8, 10–17 (including Developer's Curve 11–14; except Preset 9) are
-supported; only Preset 9's non-default hand-detector smoothing is refused
+supported; the helper stores the applied preset's id/slug in `PRESET` so
+`maccel get mode` reports `Preset: <id-slug>` (setting the mode or editing a
+LUT/stage table manually clears that metadata). Only Preset 9's non-default
+hand-detector smoothing is refused
 unless `--allow-unsupported` is passed. See
 `docs/11-custom-curve-presets.md` for all 18 exact official presets,
 provenance/SHA-256 manifest, curve model, legacy `.ccurve` semantics,
